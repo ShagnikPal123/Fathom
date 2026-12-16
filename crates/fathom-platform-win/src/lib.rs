@@ -1,23 +1,54 @@
 //! Windows backend for Fathom. On other targets this crate is empty.
 #![cfg(windows)]
 
+mod act;
 mod capture;
+mod clipboard;
 mod dpi;
+mod input;
+mod launch;
 mod monitors;
 mod uia;
 mod windows;
+mod winmgmt;
 
-use fathom_core::{Observation, ObserveRequest, Platform, PlatformError, Timing, WindowInfo};
-use std::time::Instant;
+use fathom_core::{
+    ActError, ActOptions, ActResult, Action, Observation, ObserveRequest, Platform, PlatformError,
+    Timing, UiTree, WindowInfo,
+};
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
+use uiautomation::{UIAutomation, UIElement};
 
 pub use capture::{CaptureMethod, capture_bounds, write_png};
 pub use dpi::PhysicalPixels;
 
-pub struct WinPlatform;
+/// What the last `observe` saw. Element refs are only valid against this snapshot.
+pub(crate) struct Snapshot {
+    pub id: u64,
+    pub window: Option<WindowInfo>,
+    pub tree: Option<UiTree>,
+    /// Live elements, index = ref_id - 1.
+    pub elements: Vec<UIElement>,
+    /// The target window is elevated: no tree, every element action is refused.
+    pub elevated: bool,
+    /// Keeps the UIAutomation instance (and its COM state) alive for the elements.
+    pub _auto: Option<UIAutomation>,
+}
+
+pub struct WinPlatform {
+    next_obs: Cell<u64>,
+    pub(crate) snap: RefCell<Option<Snapshot>>,
+}
 
 impl WinPlatform {
     pub fn new() -> Self {
-        WinPlatform
+        WinPlatform {
+            next_obs: Cell::new(1),
+            snap: RefCell::new(None),
+        }
     }
 
     pub fn monitors(&self) -> Result<Vec<fathom_core::MonitorInfo>, PlatformError> {
@@ -49,7 +80,20 @@ fn ms(t: Instant) -> f64 {
 impl Platform for WinPlatform {
     fn observe(&self, req: &ObserveRequest) -> Result<Observation, PlatformError> {
         let _px = PhysicalPixels::enter().map_err(be)?;
-        let mut obs = Observation::default();
+        // Every observation replaces the snapshot, so refs from older ones go stale.
+        let mut obs = Observation {
+            id: self.next_obs.get(),
+            ..Observation::default()
+        };
+        self.next_obs.set(obs.id + 1);
+        let mut snap = Snapshot {
+            id: obs.id,
+            window: None,
+            tree: None,
+            elements: Vec::new(),
+            elevated: false,
+            _auto: None,
+        };
 
         let t = Instant::now();
         let mons = monitors::list().map_err(be)?;
@@ -67,6 +111,7 @@ impl Platform for WinPlatform {
             }
             None => wins.iter().find(|w| w.focused),
         };
+        snap.window = target.cloned();
 
         if req.include_tree {
             match target {
@@ -77,6 +122,7 @@ impl Platform for WinPlatform {
                     })
                 }
                 Some(w) if w.elevated => {
+                    snap.elevated = true;
                     obs.ui_error = Some(format!(
                         "'{}' is elevated (admin): UI Automation and input are blocked from a normal process",
                         w.title
@@ -85,7 +131,12 @@ impl Platform for WinPlatform {
                 Some(w) => {
                     let t = Instant::now();
                     match uia::walk(w, req) {
-                        Ok(tree) => obs.ui_tree = Some(tree),
+                        Ok(walked) => {
+                            obs.ui_tree = Some(walked.tree.clone());
+                            snap.tree = Some(walked.tree);
+                            snap.elements = walked.elements;
+                            snap._auto = Some(walked.auto);
+                        }
                         Err(e) => obs.ui_error = Some(format!("UI Automation failed: {e}")),
                     }
                     obs.timings.push(Timing {
@@ -129,6 +180,17 @@ impl Platform for WinPlatform {
 
         obs.monitors = mons;
         obs.windows = wins;
+        *self.snap.borrow_mut() = Some(snap);
         Ok(obs)
+    }
+
+    fn act(
+        &self,
+        observation_id: u64,
+        action: &Action,
+        opts: &ActOptions,
+    ) -> Result<ActResult, ActError> {
+        let _px = PhysicalPixels::enter().map_err(|e| ActError::Backend(e.to_string()))?;
+        self.act_inner(observation_id, action, opts)
     }
 }

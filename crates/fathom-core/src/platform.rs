@@ -1,4 +1,4 @@
-use crate::{Observation, ObserveRequest};
+use crate::{ActError, ActOptions, ActResult, Action, Observation, ObserveRequest};
 use std::fmt;
 
 #[derive(Debug)]
@@ -19,7 +19,15 @@ impl fmt::Display for PlatformError {
 impl std::error::Error for PlatformError {}
 
 /// The OS boundary. The agent loop only ever talks to this trait.
-/// M1 is read-only; act methods arrive in M2.
 pub trait Platform {
     fn observe(&self, req: &ObserveRequest) -> Result<Observation, PlatformError>;
+
+    /// Carry out one action. `observation_id` is the `Observation::id` the caller
+    /// read element refs from; refs from any other observation are rejected as stale.
+    fn act(
+        &self,
+        observation_id: u64,
+        action: &Action,
+        opts: &ActOptions,
+    ) -> Result<ActResult, ActError>;
 }

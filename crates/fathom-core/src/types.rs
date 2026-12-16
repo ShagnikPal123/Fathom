@@ -32,6 +32,8 @@ pub struct MonitorInfo {
     /// OS device name, e.g. `\\.\DISPLAY1`.
     pub name: String,
     pub bounds: Bounds,
+    /// Usable area (monitor minus taskbar).
+    pub work: Bounds,
     pub dpi_scale: f64,
     pub primary: bool,
     /// Position relative to the primary monitor.
@@ -121,6 +123,8 @@ pub struct Timing {
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Observation {
+    /// Identifies this observation. Actions that use its element refs must quote it.
+    pub id: u64,
     pub monitors: Vec<MonitorInfo>,
     pub windows: Vec<WindowInfo>,
     pub ui_tree: Option<UiTree>,

@@ -1,18 +1,43 @@
-use anyhow::Result;
-#[cfg(not(windows))]
-use anyhow::bail;
-use clap::{Parser, Subcommand};
-use fathom_core::{ObserveRequest, Platform, format_monitors, format_outline, format_windows};
+use anyhow::{Result, bail};
+use clap::{Args, Parser, Subcommand};
+use fathom_core::{
+    ActError, ActOptions, Action, Direction, ObserveRequest, Platform, Side, Target, WindowOp,
+    format_monitors, format_outline, format_windows, resolve_monitor,
+};
 use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
     name = "fathom",
-    about = "Fathom: see what is on screen (read-only in M1)"
+    about = "Fathom: see the screen and act on it, quietly, without taking over the mouse"
 )]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+/// Flags shared by every command that acts.
+#[derive(Args, Clone)]
+struct ActFlags {
+    /// Allow actions whose label looks risky (send, delete, buy, pay, install, submit...).
+    #[arg(long)]
+    yes: bool,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+    /// Use simulated input even when a quieter method exists (for testing the fallback).
+    #[arg(long)]
+    force_input: bool,
+    /// Milliseconds without physical input required before simulated input runs.
+    #[arg(long, default_value_t = 1500)]
+    idle_ms: u64,
+    /// How long to wait for that idle period before giving up.
+    #[arg(long, default_value_t = 10_000)]
+    idle_wait_ms: u64,
+    /// Glide the real cursor to its target over this many milliseconds (0 = jump). Only
+    /// matters when simulated input is used.
+    #[arg(long, default_value_t = 0)]
+    pointer_ms: u64,
 }
 
 #[derive(Subcommand)]
@@ -21,6 +46,9 @@ enum Cmd {
     Monitors {
         #[arg(long)]
         json: bool,
+        /// Resolve a phrase like "second screen" or "left monitor" to a monitor.
+        #[arg(long)]
+        resolve: Option<String>,
     },
     /// List visible top-level windows.
     Windows {
@@ -51,6 +79,193 @@ enum Cmd {
         #[arg(long)]
         no_tree: bool,
     },
+    /// Open an app by (fuzzy) name, or a file, folder or URL, and wait for its window.
+    Open {
+        app: String,
+        /// How long to wait for the window, in milliseconds.
+        #[arg(long, default_value_t = 8000)]
+        wait_ms: u64,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Type text into a window (UI Automation first, keystrokes last).
+    Type {
+        text: String,
+        /// Window title substring (default: the foreground window).
+        #[arg(long)]
+        window: Option<String>,
+        /// Element ref or name to type into (default: the largest text box).
+        #[arg(long)]
+        into: Option<String>,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Click an element by ref number or by (fuzzy) name, or a screen point with --at.
+    Click {
+        /// Ref number or element name. Omit when using --at.
+        target: Option<String>,
+        #[arg(long)]
+        window: Option<String>,
+        /// Screen point "x,y" in physical pixels (simulated input).
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long, value_enum, default_value_t = BtnArg::Left)]
+        button: BtnArg,
+        /// 2 = double click. Non-left buttons and double clicks use the real cursor.
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Drag from one place to another with the real cursor. Places are "x,y", a ref or a name.
+    Drag {
+        from: String,
+        to: String,
+        #[arg(long)]
+        window: Option<String>,
+        #[arg(long, value_enum, default_value_t = BtnArg::Left)]
+        button: BtnArg,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Press and keep holding a key ("shift") or mouse button ("mouse:left").
+    Hold {
+        key: String,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Release a key or button that `hold` pressed.
+    Unhold {
+        key: String,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Paste text through the clipboard (the clipboard text is restored afterwards).
+    Paste {
+        text: String,
+        #[arg(long)]
+        window: Option<String>,
+        #[arg(long)]
+        into: Option<String>,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Press a key chord such as enter, ctrl+s or alt+f4.
+    Press {
+        chord: String,
+        #[arg(long)]
+        window: Option<String>,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Scroll a window or element.
+    Scroll {
+        #[arg(long)]
+        window: Option<String>,
+        /// Element ref or name of the scrollable (default: the largest scrollable).
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long, value_enum, default_value_t = Dir::Down)]
+        direction: Dir,
+        #[arg(long, default_value_t = 1.0)]
+        pages: f64,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Bring a window to the foreground.
+    Focus {
+        title: String,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Move a window to a monitor (and snap it to a side).
+    Move {
+        title: String,
+        /// n, primary, secondary, left, right, "second screen"...
+        #[arg(long)]
+        monitor: String,
+        #[arg(long, value_enum, default_value_t = SideArg::Full)]
+        side: SideArg,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Minimize, maximize, restore or close a window.
+    Window {
+        title: String,
+        #[arg(value_enum)]
+        op: OpArg,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Release any modifier keys and mouse buttons that might be stuck down.
+    Release {
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Run actions given as JSON: one action object, or {"window": "...", "actions": [...]}.
+    /// Element targets are numbers (refs) or strings (names).
+    Act {
+        /// The JSON (or use --file / stdin).
+        json_text: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Window title to observe first (overrides the one in the JSON).
+        #[arg(long)]
+        window: Option<String>,
+        /// Quote this observation id instead of observing first (rejected as stale when old).
+        #[arg(long)]
+        observation: Option<u64>,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum BtnArg {
+    Left,
+    Right,
+    Middle,
+}
+
+fn btn(b: BtnArg) -> fathom_core::MouseButton {
+    match b {
+        BtnArg::Left => fathom_core::MouseButton::Left,
+        BtnArg::Right => fathom_core::MouseButton::Right,
+        BtnArg::Middle => fathom_core::MouseButton::Middle,
+    }
+}
+
+/// "x,y" is a point; anything else is an element ref or name.
+fn place(s: &str) -> fathom_core::Place {
+    if let Some((x, y)) = s.split_once(',')
+        && let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse())
+    {
+        return fathom_core::Place::Point { x, y };
+    }
+    fathom_core::Place::Element(Target::parse(s))
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum SideArg {
+    Left,
+    Right,
+    Full,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum OpArg {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
 }
 
 #[cfg(windows)]
@@ -83,31 +298,147 @@ fn platform() -> impl Platform + PlatformExt {
             _: &ObserveRequest,
         ) -> Result<fathom_core::Observation, fathom_core::PlatformError> {
             Err(fathom_core::PlatformError::Unavailable(
-                "only Windows is implemented in M1".into(),
+                "only Windows is implemented so far".into(),
+            ))
+        }
+        fn act(
+            &self,
+            _: u64,
+            _: &Action,
+            _: &ActOptions,
+        ) -> Result<fathom_core::ActResult, ActError> {
+            Err(ActError::Unsupported(
+                "only Windows is implemented so far".into(),
             ))
         }
     }
     impl PlatformExt for Unsupported {
         fn monitors(&self) -> Result<Vec<fathom_core::MonitorInfo>> {
-            bail!("only Windows is implemented in M1")
+            bail!("only Windows is implemented so far")
         }
         fn windows(&self) -> Result<Vec<fathom_core::WindowInfo>> {
-            bail!("only Windows is implemented in M1")
+            bail!("only Windows is implemented so far")
         }
     }
     Unsupported
 }
 
+fn opts(f: &ActFlags) -> ActOptions {
+    ActOptions {
+        approved: f.yes,
+        idle_ms: f.idle_ms,
+        idle_wait_ms: f.idle_wait_ms,
+        force_simulated: f.force_input,
+        pointer_ms: f.pointer_ms,
+    }
+}
+
+/// Exit code by failure kind, so scripts can tell a refusal from a crash.
+fn exit_code(e: &ActError) -> i32 {
+    match e {
+        ActError::ApprovalRequired { .. } => 2,
+        ActError::Elevated(_) => 3,
+        ActError::Stale { .. } => 4,
+        ActError::UserActive(_) | ActError::Aborted(_) => 5,
+        _ => 1,
+    }
+}
+
+/// Observe (when any action needs elements), then run the actions in order.
+/// Stops at the first failure. Returns the process exit code.
+fn run_actions(
+    p: &impl Platform,
+    window: Option<String>,
+    given_obs: Option<u64>,
+    actions: Vec<Action>,
+    f: &ActFlags,
+) -> Result<i32> {
+    let o = opts(f);
+    let mut obs_id = given_obs.unwrap_or(0);
+    if given_obs.is_none() && actions.iter().any(Action::uses_elements) {
+        let req = ObserveRequest {
+            window_title: window,
+            ..ObserveRequest::default()
+        };
+        let obs = p.observe(&req)?;
+        obs_id = obs.id;
+        if let Some(e) = &obs.ui_error
+            && !f.json
+        {
+            eprintln!("note: {e}");
+        }
+    }
+    let mut code = 0;
+    let mut json_out = Vec::new();
+    for a in &actions {
+        let r = p.act(obs_id, a, &o);
+        match (&r, f.json) {
+            (Ok(ok), true) => json_out.push(serde_json::json!({
+                "action": a.verb(), "ok": true, "method": ok.method, "verified": ok.verified,
+                "millis": ok.millis, "note": ok.note,
+            })),
+            (Err(e), true) => json_out.push(serde_json::json!({
+                "action": a.verb(), "ok": false, "error": e.kind(), "message": e.to_string(),
+            })),
+            (Ok(ok), false) => println!(
+                "ok  {:<16} method={:?} verified={} {:.1} ms  {}",
+                a.verb(),
+                ok.method,
+                ok.verified,
+                ok.millis,
+                ok.note
+            ),
+            (Err(e), false) => eprintln!("error[{}] {}: {e}", e.kind(), a.verb()),
+        }
+        if let Err(e) = r {
+            code = exit_code(&e);
+            break;
+        }
+    }
+    if f.json {
+        println!("{}", serde_json::to_string_pretty(&json_out)?);
+    }
+    Ok(code)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let p = platform();
-    match cli.cmd {
-        Cmd::Monitors { json } => {
+    let code = match cli.cmd {
+        Cmd::Monitors { json, resolve } => {
             let m = p.monitors()?;
-            if json {
-                println!("{}", serde_json::to_string_pretty(&m)?);
+            if let Some(phrase) = resolve {
+                match resolve_monitor(&phrase, &m) {
+                    Ok(i) => {
+                        let mon = &m[i];
+                        if json {
+                            println!("{}", serde_json::to_string_pretty(mon)?);
+                        } else {
+                            println!(
+                                "'{phrase}' -> monitor {} ({}) {}x{} at ({},{}) {}",
+                                mon.id,
+                                mon.name,
+                                mon.bounds.width,
+                                mon.bounds.height,
+                                mon.bounds.x,
+                                mon.bounds.y,
+                                mon.position.as_str()
+                            );
+                        }
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        1
+                    }
+                }
             } else {
-                print!("{}", format_monitors(&m));
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&m)?);
+                } else {
+                    print!("{}", format_monitors(&m));
+                }
+                0
             }
         }
         Cmd::Windows { json } => {
@@ -117,6 +448,7 @@ fn main() -> Result<()> {
             } else {
                 print!("{}", format_windows(&w));
             }
+            0
         }
         Cmd::Observe {
             window,
@@ -151,7 +483,8 @@ fn main() -> Result<()> {
             }
             if let Some(t) = &obs.ui_tree {
                 println!(
-                    "window 0x{:x} '{}' nodes {}{}",
+                    "observation {} window 0x{:x} '{}' nodes {}{}",
+                    obs.id,
                     t.window_id,
                     t.window_title,
                     t.node_count,
@@ -168,7 +501,193 @@ fn main() -> Result<()> {
             println!("timings:");
             print!("{}", obs.format_timings());
             println!("  {:<12} {:>8.1} ms", "total", total);
+            0
         }
+        Cmd::Open { app, wait_ms, f } => run_actions(
+            &p,
+            None,
+            None,
+            vec![Action::LaunchApp {
+                name: app,
+                wait_ms: Some(wait_ms),
+            }],
+            &f,
+        )?,
+        Cmd::Type {
+            text,
+            window,
+            into,
+            f,
+        } => run_actions(
+            &p,
+            window,
+            None,
+            vec![Action::Type {
+                text,
+                target: into.as_deref().map(Target::parse),
+            }],
+            &f,
+        )?,
+        Cmd::Click {
+            target,
+            window,
+            at,
+            button,
+            count,
+            f,
+        } => {
+            let action = match (target, at) {
+                (Some(t), None) => Action::Click {
+                    target: Some(Target::parse(&t)),
+                    x: None,
+                    y: None,
+                    button: btn(button),
+                    count,
+                },
+                (None, Some(at)) => {
+                    let Some((x, y)) = at.split_once(',') else {
+                        bail!("--at wants x,y");
+                    };
+                    Action::Click {
+                        target: None,
+                        x: Some(x.trim().parse()?),
+                        y: Some(y.trim().parse()?),
+                        button: btn(button),
+                        count,
+                    }
+                }
+                _ => bail!("give either a target or --at x,y"),
+            };
+            run_actions(&p, window, None, vec![action], &f)?
+        }
+        Cmd::Drag {
+            from,
+            to,
+            window,
+            button,
+            f,
+        } => run_actions(
+            &p,
+            window,
+            None,
+            vec![Action::Drag {
+                from: place(&from),
+                to: place(&to),
+                button: btn(button),
+            }],
+            &f,
+        )?,
+        Cmd::Hold { key, f } => run_actions(&p, None, None, vec![Action::Hold { key }], &f)?,
+        Cmd::Unhold { key, f } => run_actions(&p, None, None, vec![Action::Release { key }], &f)?,
+        Cmd::Paste {
+            text,
+            window,
+            into,
+            f,
+        } => run_actions(
+            &p,
+            window,
+            None,
+            vec![Action::Paste {
+                text,
+                target: into.as_deref().map(Target::parse),
+            }],
+            &f,
+        )?,
+        Cmd::Press { chord, window, f } => run_actions(
+            &p,
+            window.clone(),
+            None,
+            vec![Action::Key { chord, window }],
+            &f,
+        )?,
+        Cmd::Scroll {
+            window,
+            target,
+            direction,
+            pages,
+            f,
+        } => run_actions(
+            &p,
+            window,
+            None,
+            vec![Action::Scroll {
+                target: target.as_deref().map(Target::parse),
+                direction: match direction {
+                    Dir::Up => Direction::Up,
+                    Dir::Down => Direction::Down,
+                    Dir::Left => Direction::Left,
+                    Dir::Right => Direction::Right,
+                },
+                pages,
+            }],
+            &f,
+        )?,
+        Cmd::Focus { title, f } => {
+            run_actions(&p, None, None, vec![Action::FocusWindow { title }], &f)?
+        }
+        Cmd::Move {
+            title,
+            monitor,
+            side,
+            f,
+        } => run_actions(
+            &p,
+            None,
+            None,
+            vec![Action::WindowMove {
+                title,
+                monitor,
+                side: match side {
+                    SideArg::Left => Side::Left,
+                    SideArg::Right => Side::Right,
+                    SideArg::Full => Side::Full,
+                },
+            }],
+            &f,
+        )?,
+        Cmd::Window { title, op, f } => run_actions(
+            &p,
+            None,
+            None,
+            vec![Action::WindowOp {
+                title,
+                op: match op {
+                    OpArg::Minimize => WindowOp::Minimize,
+                    OpArg::Maximize => WindowOp::Maximize,
+                    OpArg::Restore => WindowOp::Restore,
+                    OpArg::Close => WindowOp::Close,
+                },
+            }],
+            &f,
+        )?,
+        Cmd::Release { f } => run_actions(&p, None, None, vec![Action::ReleaseAll], &f)?,
+        Cmd::Act {
+            json_text,
+            file,
+            window,
+            observation,
+            f,
+        } => {
+            let text = match (json_text, file) {
+                (Some(t), _) => t,
+                (None, Some(path)) => std::fs::read_to_string(path)?,
+                (None, None) => std::io::read_to_string(std::io::stdin())?,
+            };
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            let (win, actions): (Option<String>, Vec<Action>) = if v.get("actions").is_some() {
+                let w = v.get("window").and_then(|w| w.as_str()).map(str::to_string);
+                (w, serde_json::from_value(v["actions"].clone())?)
+            } else if v.is_array() {
+                (None, serde_json::from_value(v)?)
+            } else {
+                (None, vec![serde_json::from_value(v)?])
+            };
+            run_actions(&p, window.or(win), observation, actions, &f)?
+        }
+    };
+    if code != 0 {
+        std::process::exit(code);
     }
     Ok(())
 }

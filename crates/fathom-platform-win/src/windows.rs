@@ -81,6 +81,11 @@ fn process_info(pid: u32) -> (String, bool) {
 }
 
 pub(crate) fn list(mons: &[MonitorInfo]) -> Vec<WindowInfo> {
+    list_with(mons, false)
+}
+
+/// include_minimized also returns iconic windows (their bounds are off-screen).
+pub(crate) fn list_with(mons: &[MonitorInfo], include_minimized: bool) -> Vec<WindowInfo> {
     let mut hs: Vec<HWND> = Vec::new();
     // SAFETY: callback only pushes into `hs`.
     unsafe { EnumWindows(Some(collect), (&raw mut hs) as LPARAM) };
@@ -90,7 +95,7 @@ pub(crate) fn list(mons: &[MonitorInfo]) -> Vec<WindowInfo> {
     for hwnd in hs {
         // SAFETY: queries on a handle that may die concurrently; failures are handled.
         unsafe {
-            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            if IsWindowVisible(hwnd) == 0 || (!include_minimized && IsIconic(hwnd) != 0) {
                 continue;
             }
             if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0 && hwnd != fg {

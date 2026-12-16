@@ -61,6 +61,7 @@ pub(crate) fn handles() -> io::Result<Vec<(HMONITOR, MonitorInfo)>> {
                 id: String::new(),
                 name,
                 bounds: bounds(info.monitorInfo.rcMonitor),
+                work: bounds(info.monitorInfo.rcWork),
                 dpi_scale: f64::from(dpi) / 96.0,
                 primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
                 position: fathom_core::RelativePosition::Primary,

@@ -147,6 +147,7 @@ name = "fathom-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -155,6 +156,7 @@ version = "0.1.0"
 dependencies = [
  "fathom-core",
  "png",
+ "serde_json",
  "uiautomation",
  "windows-sys",
 ]

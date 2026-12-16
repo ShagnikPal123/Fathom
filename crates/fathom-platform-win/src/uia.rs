@@ -39,7 +39,8 @@ const PATTERN_PROPS: &[(UIProperty, Pattern)] = &[
 
 fn cache_request(auto: &UIAutomation) -> Res<UICacheRequest> {
     let req = auto.create_cache_request()?;
-    req.set_element_mode(ElementMode::None)?;
+    // Full keeps live element references so actions can use patterns later.
+    req.set_element_mode(ElementMode::Full)?;
     req.set_tree_scope(TreeScope::Subtree)?;
     req.set_tree_filter(auto.create_true_condition()?)?;
     for p in [
@@ -58,7 +59,14 @@ fn cache_request(auto: &UIAutomation) -> Res<UICacheRequest> {
     Ok(req)
 }
 
-pub(crate) fn walk(w: &WindowInfo, req: &ObserveRequest) -> Res<UiTree> {
+/// A walked tree plus the live elements behind it (index = ref_id - 1).
+pub(crate) struct Walked {
+    pub tree: UiTree,
+    pub elements: Vec<UIElement>,
+    pub auto: UIAutomation,
+}
+
+pub(crate) fn walk(w: &WindowInfo, req: &ObserveRequest) -> Res<Walked> {
     let auto = UIAutomation::new()?;
     let cache = cache_request(&auto)?;
     let hwnd = Handle::from(w.id as isize);
@@ -69,33 +77,46 @@ pub(crate) fn walk(w: &WindowInfo, req: &ObserveRequest) -> Res<UiTree> {
         Duration::from_millis(req.time_budget_ms),
     );
     let mut next_id = 1u32;
-    let node = convert(&root, 0, &mut state, &mut next_id).unwrap_or_else(|| UiNode {
-        ref_id: 1,
-        role: "Window".into(),
-        name: w.title.clone(),
-        value: None,
-        bounds: w.bounds,
-        enabled: true,
-        patterns: vec![],
-        children: vec![],
-    });
+    let mut elements = Vec::new();
+    let node =
+        convert(&root, 0, &mut state, &mut next_id, &mut elements).unwrap_or_else(|| UiNode {
+            ref_id: 1,
+            role: "Window".into(),
+            name: w.title.clone(),
+            value: None,
+            bounds: w.bounds,
+            enabled: true,
+            patterns: vec![],
+            children: vec![],
+        });
     let node_count = node.count();
-    Ok(UiTree {
-        window_id: w.id,
-        window_title: w.title.clone(),
-        root: node,
-        node_count,
-        truncated: state.truncated,
-        note: state.reason.map(|r| format!("truncated: {r}")),
+    Ok(Walked {
+        tree: UiTree {
+            window_id: w.id,
+            window_title: w.title.clone(),
+            root: node,
+            node_count,
+            truncated: state.truncated,
+            note: state.reason.map(|r| format!("truncated: {r}")),
+        },
+        elements,
+        auto,
     })
 }
 
-fn convert(el: &UIElement, depth: usize, st: &mut WalkState, next: &mut u32) -> Option<UiNode> {
+fn convert(
+    el: &UIElement,
+    depth: usize,
+    st: &mut WalkState,
+    next: &mut u32,
+    live: &mut Vec<UIElement>,
+) -> Option<UiNode> {
     if !st.admit(depth) {
         return None;
     }
     let ref_id = *next;
     *next += 1;
+    live.push(el.clone());
     let role = el
         .get_cached_control_type()
         .map(role_name)
@@ -132,7 +153,7 @@ fn convert(el: &UIElement, depth: usize, st: &mut WalkState, next: &mut u32) -> 
     let mut children = Vec::new();
     if let Ok(kids) = el.get_cached_children() {
         for k in &kids {
-            match convert(k, depth + 1, st, next) {
+            match convert(k, depth + 1, st, next, live) {
                 Some(n) => children.push(n),
                 // Any limit (depth, nodes, time) ends this level: later siblings hit it too.
                 None => break,

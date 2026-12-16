@@ -1,3 +1,4 @@
+use crate::{UiNode, fuzzy_score};
 use std::time::{Duration, Instant};
 
 /// Tracks depth, node-count and time limits while a UI tree is walked.
@@ -52,9 +53,78 @@ impl WalkState {
     }
 }
 
+/// The node with this `ref_id`.
+pub fn find_ref(root: &UiNode, ref_id: u32) -> Option<&UiNode> {
+    if root.ref_id == ref_id {
+        return Some(root);
+    }
+    root.children.iter().find_map(|c| find_ref(c, ref_id))
+}
+
+/// Enabled nodes whose name matches `query`, best first. Nodes that offer an
+/// action pattern beat plain labels with the same name.
+pub fn find_by_name<'a>(root: &'a UiNode, query: &str) -> Vec<&'a UiNode> {
+    fn walk<'a>(n: &'a UiNode, q: &str, out: &mut Vec<(u32, &'a UiNode)>) {
+        let s = fuzzy_score(q, &n.name);
+        if s > 0 && n.enabled {
+            let actionable = n.patterns.iter().any(|p| {
+                matches!(
+                    p,
+                    crate::Pattern::Invoke
+                        | crate::Pattern::Toggle
+                        | crate::Pattern::SelectionItem
+                        | crate::Pattern::Value
+                        | crate::Pattern::ExpandCollapse
+                )
+            });
+            out.push((s + if actionable { 50 } else { 0 }, n));
+        }
+        for c in &n.children {
+            walk(c, q, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, query, &mut out);
+    // Stable sort keeps tree order among equals.
+    out.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    out.into_iter().map(|(_, n)| n).collect()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn node(ref_id: u32, name: &str, patterns: Vec<crate::Pattern>, kids: Vec<UiNode>) -> UiNode {
+        UiNode {
+            ref_id,
+            role: "X".into(),
+            name: name.into(),
+            value: None,
+            bounds: Default::default(),
+            enabled: true,
+            patterns,
+            children: kids,
+        }
+    }
+    #[test]
+    fn name_lookup_prefers_actionable() {
+        let tree = node(
+            1,
+            "root",
+            vec![],
+            vec![
+                node(2, "Save", vec![], vec![]),
+                node(3, "Save", vec![crate::Pattern::Invoke], vec![]),
+                node(4, "Save as...", vec![crate::Pattern::Invoke], vec![]),
+            ],
+        );
+        let hits = find_by_name(&tree, "save");
+        assert_eq!(
+            hits.iter().map(|n| n.ref_id).collect::<Vec<_>>(),
+            vec![3, 2, 4]
+        );
+        assert_eq!(find_ref(&tree, 4).unwrap().name, "Save as...");
+        assert!(find_ref(&tree, 9).is_none());
+        assert!(find_by_name(&tree, "zzz").is_empty());
+    }
     #[test]
     fn node_limit() {
         let mut s = WalkState::new(10, 3, Duration::from_secs(5));
