@@ -105,9 +105,7 @@ impl Platform for WinPlatform {
 
         // Target window: title match, else foreground.
         let target = match &req.window_title {
-            Some(q) => {
-                wins.iter().find(|w| windows::matches_query(w, q))
-            }
+            Some(q) => wins.iter().find(|w| windows::matches_query(w, q)),
             None => wins.iter().find(|w| w.focused),
         };
         snap.window = target.cloned();

@@ -23,8 +23,8 @@ use uiautomation::{
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::WindowsAndMessaging::{
-        GetForegroundWindow, IsWindow, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
-        WM_MOUSEWHEEL, WM_PASTE, WM_SETTEXT,
+        GetForegroundWindow, IsWindow, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+        WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_MOUSEWHEEL, WM_PASTE, WM_SETTEXT,
     },
 };
 
