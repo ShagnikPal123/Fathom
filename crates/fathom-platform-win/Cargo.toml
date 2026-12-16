@@ -1,0 +1,19 @@
+[package]
+name = "fathom-platform-win"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fathom-core = { path = "../fathom-core" }
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+uiautomation = "0.26.0"
+png = "0.18"

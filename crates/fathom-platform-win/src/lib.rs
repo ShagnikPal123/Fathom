@@ -1,0 +1,134 @@
+//! Windows backend for Fathom. On other targets this crate is empty.
+#![cfg(windows)]
+
+mod capture;
+mod dpi;
+mod monitors;
+mod uia;
+mod windows;
+
+use fathom_core::{Observation, ObserveRequest, Platform, PlatformError, Timing, WindowInfo};
+use std::time::Instant;
+
+pub use capture::{CaptureMethod, capture_bounds, write_png};
+pub use dpi::PhysicalPixels;
+
+pub struct WinPlatform;
+
+impl WinPlatform {
+    pub fn new() -> Self {
+        WinPlatform
+    }
+
+    pub fn monitors(&self) -> Result<Vec<fathom_core::MonitorInfo>, PlatformError> {
+        let _px = PhysicalPixels::enter().map_err(be)?;
+        monitors::list().map_err(be)
+    }
+
+    pub fn windows(&self) -> Result<Vec<WindowInfo>, PlatformError> {
+        let _px = PhysicalPixels::enter().map_err(be)?;
+        let mons = monitors::list().map_err(be)?;
+        Ok(windows::list(&mons))
+    }
+}
+
+impl Default for WinPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn be(e: std::io::Error) -> PlatformError {
+    PlatformError::Backend(e.to_string())
+}
+
+fn ms(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1000.0
+}
+
+impl Platform for WinPlatform {
+    fn observe(&self, req: &ObserveRequest) -> Result<Observation, PlatformError> {
+        let _px = PhysicalPixels::enter().map_err(be)?;
+        let mut obs = Observation::default();
+
+        let t = Instant::now();
+        let mons = monitors::list().map_err(be)?;
+        let wins = windows::list(&mons);
+        obs.timings.push(Timing {
+            stage: "enumerate".into(),
+            millis: ms(t),
+        });
+
+        // Target window: title match, else foreground.
+        let target = match &req.window_title {
+            Some(q) => {
+                let q = q.to_lowercase();
+                wins.iter().find(|w| w.title.to_lowercase().contains(&q))
+            }
+            None => wins.iter().find(|w| w.focused),
+        };
+
+        if req.include_tree {
+            match target {
+                None => {
+                    obs.ui_error = Some(match &req.window_title {
+                        Some(q) => format!("no visible window title contains '{q}'"),
+                        None => "no foreground window".into(),
+                    })
+                }
+                Some(w) if w.elevated => {
+                    obs.ui_error = Some(format!(
+                        "'{}' is elevated (admin): UI Automation and input are blocked from a normal process",
+                        w.title
+                    ))
+                }
+                Some(w) => {
+                    let t = Instant::now();
+                    match uia::walk(w, req) {
+                        Ok(tree) => obs.ui_tree = Some(tree),
+                        Err(e) => obs.ui_error = Some(format!("UI Automation failed: {e}")),
+                    }
+                    obs.timings.push(Timing {
+                        stage: "uia".into(),
+                        millis: ms(t),
+                    });
+                }
+            }
+        }
+
+        if let Some(path) = &req.screenshot {
+            let t = Instant::now();
+            let bounds = match &req.monitor {
+                Some(id) => mons
+                    .iter()
+                    .find(|m| &m.id == id)
+                    .map(|m| m.bounds)
+                    .ok_or_else(|| PlatformError::Backend(format!("no monitor with id {id}")))?,
+                None => match target {
+                    Some(w) => w.bounds,
+                    None => mons
+                        .iter()
+                        .find(|m| m.primary)
+                        .map(|m| m.bounds)
+                        .unwrap_or_default(),
+                },
+            };
+            let (w, h, rgba) = capture_bounds(bounds, CaptureMethod::Gdi).map_err(be)?;
+            obs.timings.push(Timing {
+                stage: "capture".into(),
+                millis: ms(t),
+            });
+            let t = Instant::now();
+            write_png(path, w, h, &rgba).map_err(be)?;
+            obs.timings.push(Timing {
+                stage: "png".into(),
+                millis: ms(t),
+            });
+            obs.screenshot = Some(path.clone());
+        }
+
+        obs.monitors = mons;
+        obs.windows = wins;
+        Ok(obs)
+    }
+}
