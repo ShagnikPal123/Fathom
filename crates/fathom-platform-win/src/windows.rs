@@ -15,6 +15,16 @@ use windows_sys::Win32::{
     },
 };
 
+/// Does `w` match a user query? `0x1b2c` matches the window handle exactly; anything else is a
+/// case-insensitive title substring.
+pub(crate) fn matches_query(w: &WindowInfo, q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    if let Some(hex) = q.strip_prefix("0x") {
+        return u64::from_str_radix(hex, 16).is_ok_and(|id| id == w.id);
+    }
+    w.title.to_lowercase().contains(&q)
+}
+
 unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
     // SAFETY: EnumWindows is synchronous; `data` is our &mut Vec<HWND>.
     unsafe { &mut *(data as *mut Vec<HWND>) }.push(hwnd);

@@ -12,7 +12,7 @@ use fathom_core::{ActError, ActOptions, Bounds};
 use std::{
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     thread::JoinHandle,
@@ -128,8 +128,35 @@ impl Drop for Watch {
     }
 }
 
-/// Milliseconds since the last physical or synthetic input anywhere in this session.
+/// Tick count of the last input event that Fathom itself injected (0 = none yet). Windows
+/// counts injected input as activity; without this, Fathom's own actions would make the
+/// user look busy for the next 1.5 s.
+static OWN_LAST_INPUT: AtomicU32 = AtomicU32::new(0);
+
+fn last_input_tick() -> u32 {
+    let mut li = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: cbSize set; pointer to a live local.
+    if unsafe { GetLastInputInfo(&mut li) } == 0 {
+        return 0;
+    }
+    li.dwTime
+}
+
+/// Milliseconds since the last physical input in this session. If the newest input of any
+/// kind is Fathom's own, the user has been idle at least since before that action started
+/// (it only ran after an idle wait), so report them as idle.
 pub(crate) fn idle_ms() -> u64 {
+    let last = last_input_tick();
+    if last != 0 && last == OWN_LAST_INPUT.load(Ordering::SeqCst) {
+        return u64::MAX;
+    }
+    raw_idle_ms()
+}
+
+fn raw_idle_ms() -> u64 {
     let mut li = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
@@ -292,6 +319,7 @@ pub(crate) fn run<T>(
     if !s.keep_held {
         s.release_all();
     }
+    // Remember our own newest input so the next action does not wait on it.
     let aborted = s.aborted || PHYSICAL.load(Ordering::SeqCst);
     let mut restored = String::new();
     if !aborted {
@@ -307,6 +335,9 @@ pub(crate) fn run<T>(
         if fg_changed {
             restored.push_str(", foreground restored");
         }
+    }
+    if !aborted {
+        OWN_LAST_INPUT.store(last_input_tick(), Ordering::SeqCst);
     }
     match result {
         Ok(v) if !aborted => Ok((v, format!("waited {waited} ms for idle{restored}"))),

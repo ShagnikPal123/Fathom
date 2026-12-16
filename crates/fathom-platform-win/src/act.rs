@@ -23,7 +23,7 @@ use uiautomation::{
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::WindowsAndMessaging::{
-        PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
+        GetForegroundWindow, IsWindow, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
         WM_MOUSEWHEEL, WM_PASTE, WM_SETTEXT,
     },
 };
@@ -80,6 +80,8 @@ struct Hit<'a> {
 impl WinPlatform {
     pub(crate) fn act_inner(&self, obs_id: u64, action: &Action, opts: &ActOptions) -> Act {
         let started = Instant::now();
+        // SAFETY: simple foreground query.
+        let fg_before = unsafe { GetForegroundWindow() };
         let mut r = match action {
             Action::FocusWindow { title } => self.focus(title),
             Action::LaunchApp { name, wait_ms } => self.launch_app(name, *wait_ms),
@@ -149,6 +151,25 @@ impl WinPlatform {
             Action::Key { chord, window } => self.key(chord, window.as_deref(), opts),
             _ => self.element_action(obs_id, action, opts),
         }?;
+        // Some apps (Notepad, for one) activate their own window when UI Automation changes
+        // their text. Quiet methods must not move the user's focus, so put it back.
+        if matches!(r.method, Method::Uia | Method::WindowMsg)
+            && !matches!(
+                action,
+                Action::FocusWindow { .. } | Action::LaunchApp { .. } | Action::WindowMove { .. }
+            )
+        {
+            // SAFETY: handle queries; force_foreground only runs for a live window.
+            let moved = unsafe { GetForegroundWindow() != fg_before };
+            if moved && !fg_before.is_null() && unsafe { IsWindow(fg_before) } != 0 {
+                let ok = winmgmt::force_foreground(fg_before);
+                r.note.push_str(if ok {
+                    "; the app took focus itself, focus restored"
+                } else {
+                    "; the app took focus itself and Windows refused to give it back"
+                });
+            }
+        }
         r.millis = started.elapsed().as_secs_f64() * 1000.0;
         Ok(r)
     }
@@ -163,7 +184,7 @@ impl WinPlatform {
         let w = wins
             .iter()
             .find(|w| w.title.to_lowercase() == q)
-            .or_else(|| wins.iter().find(|w| w.title.to_lowercase().contains(&q)))
+            .or_else(|| wins.iter().find(|w| windows::matches_query(w, title)))
             .cloned()
             .ok_or_else(|| ActError::NotFound(format!("no window title contains '{title}'")))?;
         if w.elevated {
@@ -209,10 +230,8 @@ impl WinPlatform {
 
     fn launch_app(&self, name: &str, wait_ms: Option<u64>) -> Act {
         let mons = monitors::list().map_err(|e| ActError::Backend(e.to_string()))?;
-        let before: Vec<u64> = windows::list_with(&mons, true)
-            .iter()
-            .map(|w| w.id)
-            .collect();
+        let before_wins = windows::list_with(&mons, true);
+        let before: Vec<u64> = before_wins.iter().map(|w| w.id).collect();
         let r = launch::resolve(name).map_err(ActError::NotFound)?;
         launch::start(&r).map_err(ActError::Backend)?;
         let deadline = Instant::now() + Duration::from_millis(wait_ms.unwrap_or(8000));
@@ -225,7 +244,16 @@ impl WinPlatform {
             std::thread::sleep(Duration::from_millis(60));
             let wins = windows::list_with(&mons, false);
             let new: Vec<&WindowInfo> = wins.iter().filter(|w| !before.contains(&w.id)).collect();
-            let pick = new.iter().max_by_key(|w| score(w)).copied();
+            let mut pick = new.iter().max_by_key(|w| score(w)).copied();
+            // A document opened as a new tab changes an existing window's title instead.
+            if pick.is_none() {
+                pick = wins.iter().find(|w| {
+                    score(w) >= 600
+                        && before_wins
+                            .iter()
+                            .any(|b| b.id == w.id && b.title != w.title)
+                });
+            }
             if let Some(w) = pick {
                 return Ok(res(
                     Method::WindowMgmt,

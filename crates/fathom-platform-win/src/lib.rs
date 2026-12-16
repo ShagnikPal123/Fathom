@@ -106,8 +106,7 @@ impl Platform for WinPlatform {
         // Target window: title match, else foreground.
         let target = match &req.window_title {
             Some(q) => {
-                let q = q.to_lowercase();
-                wins.iter().find(|w| w.title.to_lowercase().contains(&q))
+                wins.iter().find(|w| windows::matches_query(w, q))
             }
             None => wins.iter().find(|w| w.focused),
         };
@@ -192,5 +191,37 @@ impl Platform for WinPlatform {
     ) -> Result<ActResult, ActError> {
         let _px = PhysicalPixels::enter().map_err(|e| ActError::Backend(e.to_string()))?;
         self.act_inner(observation_id, action, opts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fathom_core::Target;
+
+    /// Needs a desktop session (monitors, windows), so it is skipped on headless CI:
+    /// `cargo test -p fathom-platform-win -- --ignored`.
+    #[test]
+    #[ignore = "needs an interactive desktop session"]
+    fn old_observation_ids_are_rejected_as_stale() {
+        let p = WinPlatform::new();
+        let req = ObserveRequest {
+            include_tree: false,
+            ..ObserveRequest::default()
+        };
+        let a = p.observe(&req).unwrap();
+        let b = p.observe(&req).unwrap();
+        assert!(b.id > a.id);
+        let toggle = Action::Toggle {
+            target: Target::Ref(1),
+        };
+        let err = p.act(a.id, &toggle, &ActOptions::default()).unwrap_err();
+        assert!(
+            matches!(err, ActError::Stale { given, current } if given == a.id && current == b.id),
+            "{err}"
+        );
+        // The current id passes the fence (and then fails later: there is no tree to act on).
+        let err = p.act(b.id, &toggle, &ActOptions::default()).unwrap_err();
+        assert!(!matches!(err, ActError::Stale { .. }), "{err}");
     }
 }
