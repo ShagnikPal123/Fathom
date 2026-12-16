@@ -1,0 +1,18 @@
+[package]
+name = "fathom-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fathom"
+path = "src/main.rs"
+
+[dependencies]
+fathom-core = { path = "../fathom-core" }
+clap = { version = "4.6", features = ["derive"] }
+serde_json.workspace = true
+anyhow = "1"
+
+[target.'cfg(windows)'.dependencies]
+fathom-platform-win = { path = "../fathom-platform-win" }
