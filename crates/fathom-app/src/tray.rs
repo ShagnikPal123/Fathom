@@ -899,7 +899,7 @@ pub fn run() -> Result<i32> {
     SCALE.store(dpi * 100 / 96, Ordering::SeqCst);
 
     let _ = SOUND_ON.set(Mutex::new(sound::load_settings().master));
-    let hk_box = config_hotkey("open", "ctrl+alt+space");
+    let hk_box = config_hotkey("open", "ctrl+alt+f");
     let hk_kill = config_hotkey("kill", "ctrl+alt+esc");
     let _ = HOTKEY_TEXT.set([hk_box.text.clone(), hk_kill.text.clone()]);
 
@@ -984,9 +984,28 @@ pub fn run() -> Result<i32> {
         EDIT_PROC.store(orig, Ordering::SeqCst);
 
         if RegisterHotKey(host, HK_BOX, hk_box.mods, hk_box.vk) == 0 {
+            // Taken by another program: try the next free chords and say which one won.
+            let mut won = None;
+            for alt in ["ctrl+alt+shift+f", "ctrl+alt+shift+space", "ctrl+alt+g"] {
+                let h = parse_hotkey(alt).unwrap();
+                if RegisterHotKey(host, HK_BOX, h.mods, h.vk) != 0 {
+                    won = Some(alt);
+                    break;
+                }
+            }
             eprintln!(
-                "warning: hotkey {} is taken by another program",
-                hk_box.text
+                "warning: hotkey {} is taken by another program; {}",
+                hk_box.text,
+                match won {
+                    Some(a) => format!(
+                        "using {a} instead (set \"hotkeys\".\"open\" in config.json to choose)"
+                    ),
+                    None => "no fallback chord was free either".to_string(),
+                }
+            );
+            fathom_core::action_log(
+                "tray",
+                serde_json::json!({"open_hotkey_conflict": hk_box.text, "fallback": won}),
             );
         }
         if RegisterHotKey(host, HK_KILL, hk_kill.mods, hk_kill.vk) == 0 {
