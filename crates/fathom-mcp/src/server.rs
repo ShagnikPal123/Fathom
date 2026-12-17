@@ -1,6 +1,6 @@
 //! The MCP server: six tools over a [`Backend`].
 //!
-//! Tool surface (shapes adapted from DeskDive, MIT, see `docs/REFERENCES.md`):
+//! Tool surface (shapes adapted from DeskDive, MIT, see `docs/REFERENCES-mcp.md` (to merge into REFERENCES.md)):
 //! `fathom_observe`, `fathom_act`, `fathom_task`, `fathom_status`, `fathom_stop`, `fathom_resume`.
 //! MCP callers can never approve a risky action: `fathom_act` reports `needs_approval` and the
 //! person at the PC decides in Fathom's own UI.
