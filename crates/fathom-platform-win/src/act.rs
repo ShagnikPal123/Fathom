@@ -592,8 +592,25 @@ impl WinPlatform {
                 self.sim_drag(a, b, *button, opts)
             }
             Action::Paste { text, target } => {
+                // A model may name the window or a pane instead of the text box: when the
+                // named element cannot take text, use the window's text box.
                 let h = match target {
-                    Some(t) => Some(lookup(t)?),
+                    Some(t) => {
+                        let hit = lookup(t)?;
+                        if hit.node.patterns.contains(&Pattern::Value)
+                            || matches!(hit.node.role.as_str(), "Edit" | "Document" | "ComboBox")
+                        {
+                            Some(hit)
+                        } else {
+                            largest_editable(&tree.root)
+                                .and_then(|n| {
+                                    snap.elements
+                                        .get(n.ref_id as usize - 1)
+                                        .map(|el| Hit { node: n, el })
+                                })
+                                .or(Some(hit))
+                        }
+                    }
                     None => largest_editable(&tree.root).and_then(|n| {
                         snap.elements
                             .get(n.ref_id as usize - 1)
@@ -709,8 +726,25 @@ impl WinPlatform {
                 self.scroll(snap, scroller, *direction, *pages, opts)
             }
             Action::Type { text, target } => {
+                // A model may name the window or a pane instead of the text box: when the
+                // named element cannot take text, use the window's text box.
                 let h = match target {
-                    Some(t) => Some(lookup(t)?),
+                    Some(t) => {
+                        let hit = lookup(t)?;
+                        if hit.node.patterns.contains(&Pattern::Value)
+                            || matches!(hit.node.role.as_str(), "Edit" | "Document" | "ComboBox")
+                        {
+                            Some(hit)
+                        } else {
+                            largest_editable(&tree.root)
+                                .and_then(|n| {
+                                    snap.elements
+                                        .get(n.ref_id as usize - 1)
+                                        .map(|el| Hit { node: n, el })
+                                })
+                                .or(Some(hit))
+                        }
+                    }
                     None => largest_editable(&tree.root).and_then(|n| {
                         snap.elements
                             .get(n.ref_id as usize - 1)
@@ -958,7 +992,8 @@ impl WinPlatform {
                 Direction::Left => (ScrollAmount::LargeDecrement, ScrollAmount::NoAmount),
             };
             for _ in 0..rounds {
-                p.scroll(hz, vt).map_err(|e| uia_err("scroll", e))?;
+                // An error here usually means nothing to scroll in that direction; the before/after check below reports it.
+                let _ = p.scroll(hz, vt);
             }
             let after = (
                 p.get_horizontal_scroll_percent().unwrap_or(-1.0),

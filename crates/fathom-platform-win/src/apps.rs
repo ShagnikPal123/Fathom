@@ -237,7 +237,7 @@ fn build() -> Result<Vec<AppEntry>, String> {
                 });
             }
             "lnk" => {
-                if let Some(x) = r.x.as_deref().and_then(|x| clean_exe(x)) {
+                if let Some(x) = r.x.as_deref().and_then(clean_exe) {
                     kw.extend(stem_words(&x));
                 }
                 entries.push(AppEntry {
@@ -285,19 +285,20 @@ fn build() -> Result<Vec<AppEntry>, String> {
 pub fn load(refresh: bool) -> Result<(Vec<AppEntry>, IndexInfo), String> {
     let path = cache_path();
     let t0 = Instant::now();
-    if !refresh && let Ok(bytes) = std::fs::read(&path) {
-        if let Ok(c) = serde_json::from_slice::<CacheFile>(&bytes) {
-            let age = now_unix().saturating_sub(c.built_unix);
-            if age < MAX_AGE.as_secs() {
-                let info = IndexInfo {
-                    count: c.entries.len(),
-                    rebuilt: false,
-                    build_ms: c.build_ms,
-                    load_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                    age_secs: age,
-                };
-                return Ok((c.entries, info));
-            }
+    if !refresh
+        && let Ok(bytes) = std::fs::read(&path)
+        && let Ok(c) = serde_json::from_slice::<CacheFile>(&bytes)
+    {
+        let age = now_unix().saturating_sub(c.built_unix);
+        if age < MAX_AGE.as_secs() {
+            let info = IndexInfo {
+                count: c.entries.len(),
+                rebuilt: false,
+                build_ms: c.build_ms,
+                load_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                age_secs: age,
+            };
+            return Ok((c.entries, info));
         }
     }
     let entries = build()?;

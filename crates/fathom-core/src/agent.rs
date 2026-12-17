@@ -163,6 +163,8 @@ pub struct StepLog {
     pub act_ms: f64,
     pub usage: Usage,
     pub outline_nodes: usize,
+    /// The model's raw answer.
+    pub raw: String,
 }
 
 #[derive(Debug, Clone)]
@@ -339,6 +341,7 @@ pub fn run(
                 act_ms: 0.0,
                 usage: reply.usage,
                 outline_nodes: outline.nodes,
+                raw: reply.raw.clone(),
             });
             break Stop::DryRun(action);
         }
@@ -392,6 +395,7 @@ pub fn run(
             act_ms,
             usage: reply.usage,
             outline_nodes: outline.nodes,
+            raw: reply.raw.clone(),
         };
         on_step(&log);
         logs.push(log);

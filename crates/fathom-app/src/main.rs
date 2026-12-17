@@ -6,6 +6,7 @@ use fathom_core::{
 };
 use std::path::PathBuf;
 
+mod bench;
 mod runner;
 
 #[derive(Parser)]
@@ -87,6 +88,23 @@ enum Cmd {
         max_steps: Option<u32>,
         #[command(flatten)]
         f: ActFlags,
+    },
+    /// Run 15 real tasks on this PC and print a pass/fail + latency table.
+    Bench {
+        /// local (default) | openai | claude
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        model_name: Option<String>,
+        /// Run the Tier-0 phrase versions instead of using a model.
+        #[arg(long)]
+        tier0: bool,
+        /// Only tasks whose name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// Path of the test-window script.
+        #[arg(long, default_value = "tools/fixture.ps1")]
+        fixture: String,
     },
     /// Habit memory: show | forget [phrase] | export [file] | teach <phrase> <meaning>
     Memory { action: String, args: Vec<String> },
@@ -514,6 +532,32 @@ fn main() -> Result<()> {
                 ),
             };
             runner::continue_task(&p, model, model_name, opts(&f), f.json, max_steps)?
+        }
+        Cmd::Bench {
+            model,
+            model_name,
+            tier0,
+            only,
+            fixture,
+        } => {
+            let kind = match model.as_deref() {
+                None => fathom_brain::BrainKind::Local,
+                Some(m) => fathom_brain::BrainKind::parse(m)
+                    .ok_or_else(|| anyhow::anyhow!("unknown --model '{m}'"))?,
+            };
+            let brain = if tier0 {
+                None
+            } else {
+                let b = fathom_brain::build_model(
+                    kind,
+                    &fathom_brain::BrainConfig::load(),
+                    model_name.as_deref(),
+                )
+                .map_err(|e| anyhow::anyhow!(e))?;
+                b.warm_up();
+                Some(b)
+            };
+            bench::run(&p, brain.as_deref(), tier0, only.as_deref(), &fixture)?
         }
         Cmd::Memory { action, args } => runner::memory_cmd(&action, &args, &p)?,
         Cmd::Apps {

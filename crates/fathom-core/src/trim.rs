@@ -20,7 +20,7 @@ fn fnv(lines: &[String], seed: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in seed
         .bytes()
-        .chain(lines.iter().flat_map(|l| l.bytes().chain([b'\n'])))
+        .chain(lines.iter().flat_map(|l| l.bytes().chain(*b"\n")))
     {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x100000001b3);
@@ -39,6 +39,20 @@ fn short(s: &str, max: usize) -> String {
     } else {
         let cut: String = flat.chars().take(max).collect();
         format!("{cut}…")
+    }
+}
+
+/// The end of a value: what was just typed is at the end.
+fn tail(s: &str, max: usize) -> String {
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let n = flat.chars().count();
+    if n <= max {
+        flat
+    } else {
+        format!("…{}", flat.chars().skip(n - max).collect::<String>())
     }
 }
 
@@ -63,7 +77,7 @@ fn collect(n: &UiNode, depth: usize, max_depth: usize, budget: &mut usize, out: 
             let _ = write!(l, " '{}'", short(&n.name, 60));
         }
         if let Some(v) = n.value.as_deref().filter(|v| !v.is_empty()) {
-            let _ = write!(l, " ={}", short(v, 50));
+            let _ = write!(l, " ={}", tail(v, 60));
         }
         if !n.enabled {
             l.push_str(" disabled");
@@ -252,7 +266,7 @@ mod tests {
         assert!(a.diff.is_none());
         let same = t.render(&obs(&refs));
         assert_eq!(a.digest, same.digest);
-        assert!(same.diff.unwrap().contains("30 unchanged lines omitted") == false);
+        assert!(!same.diff.unwrap().contains("30 unchanged lines omitted"));
         let mut changed: Vec<&str> = refs.clone();
         changed[5] = "CHANGED";
         let b = t.render(&obs(&changed));

@@ -78,6 +78,7 @@ pub fn clean_query(q: &str) -> String {
 }
 
 /// Optimal string alignment distance (insert, delete, substitute, swap neighbours).
+#[allow(clippy::needless_range_loop)] // classic DP table: indices are the clearest form
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -186,6 +187,8 @@ pub fn decide(ranked: &[Scored]) -> AppMatch {
         return AppMatch::NoMatch;
     }
     match ranked.get(1) {
+        // A keyword hit (description, exe or id words) is only a hint: confirm it.
+        None if top.why == "keyword" => AppMatch::Ambiguous(vec![top.clone()]),
         None => AppMatch::Clear(top.clone()),
         Some(second) => {
             if top.score >= 1000 && second.score < 1000 || top.score - second.score >= 150 {
@@ -275,6 +278,14 @@ mod tests {
     #[test]
     fn vague_needs_alias() {
         assert_eq!(top("my music app", &BTreeMap::new()), AppMatch::NoMatch);
+        let kw = vec![e("Media Player", &["music"])];
+        assert!(
+            matches!(
+                decide(&rank("my music app", &kw, &BTreeMap::new())),
+                AppMatch::Ambiguous(_)
+            ),
+            "keyword-only hit must be confirmed"
+        );
         let mut al = BTreeMap::new();
         al.insert("music".to_string(), "Crate".to_string());
         assert!(

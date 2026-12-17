@@ -211,8 +211,10 @@ pub fn do_request(p: &dyn Platform, o: DoOpts) -> Result<i32> {
 
         if let Action::LaunchApp { name, .. } = &action {
             // The local model re-ranks only when fuzzy matching found nothing at all.
-            if !o.no_model_fallback && o.model.is_some() {
-                model_for_apps = build_brain(o.model.unwrap(), o.model_name.as_deref()).ok();
+            if !o.no_model_fallback
+                && let Some(kind) = o.model
+            {
+                model_for_apps = build_brain(kind, o.model_name.as_deref()).ok();
             }
             let mut launch =
                 resolve_launch(p, name, &mem, model_for_apps.as_deref(), &mut timings)?;
@@ -395,6 +397,7 @@ fn run_with(p: &dyn Platform, model: &dyn Model, state: TaskState, o: &DoOpts) -
                     trunc(&l.action, 58),
                     trunc(&l.outcome, 60)
                 );
+                println!("          model said: {}", trunc(&l.raw, 110));
             }
         },
     );
@@ -408,7 +411,7 @@ fn run_with(p: &dyn Platform, model: &dyn Model, state: TaskState, o: &DoOpts) -
                     "verified": l.verified, "screen_changed": l.changed,
                     "observe_ms": l.observe_ms, "model_ms": l.model_ms, "act_ms": l.act_ms,
                     "tokens_in": l.usage.input_tokens, "tokens_out": l.usage.output_tokens,
-                    "tokens_cached": l.usage.cached_tokens, "outline_nodes": l.outline_nodes,
+                    "tokens_cached": l.usage.cached_tokens, "outline_nodes": l.outline_nodes, "raw": l.raw,
                 })
             })
             .collect();

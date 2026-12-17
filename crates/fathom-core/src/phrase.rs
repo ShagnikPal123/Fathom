@@ -388,8 +388,9 @@ pub fn parse(input: &str) -> Option<Parsed> {
     let raw = strip_inner(input, false);
     let raw_low = raw.to_ascii_lowercase();
     if let Some(t) = word_after(&raw_low, &raw, &["type"]) {
+        let quoted = t.starts_with(['"', '\u{201c}']);
         let t = t.trim_matches(|c| c == '"' || c == '\'' || c == '\u{201c}' || c == '\u{201d}');
-        if !t.is_empty() {
+        if !t.is_empty() && (quoted || !looks_like_instruction(t)) {
             return Some(Parsed {
                 action: Action::Type {
                     text: t.to_string(),
@@ -443,6 +444,30 @@ pub fn parse(input: &str) -> Option<Parsed> {
         }
     }
     None
+}
+
+/// "type the word X into the editor" is a request for the model, not text to type verbatim.
+fn looks_like_instruction(t: &str) -> bool {
+    let l = t.to_lowercase();
+    [
+        "the word ",
+        "the text ",
+        "the letter ",
+        "a message",
+        "something",
+        "out ",
+        "up ",
+        "in the ",
+        "in notepad",
+        " into ",
+        " then ",
+        " and save",
+        " and press",
+        " in a new ",
+        " for me",
+    ]
+    .iter()
+    .any(|m| l.starts_with(m) || l.contains(m))
 }
 
 /// "the notepad window" -> "notepad": strips articles and trailing app/window words, quotes.
@@ -639,6 +664,12 @@ mod tests {
     fn not_tier0() {
         assert!(parse("write me a poem about autumn and email it").is_none());
         assert!(parse("what is the weather like").is_none());
+        assert!(parse("type the word Fathom into the text editor").is_none());
+        assert!(parse("type hello and then save it").is_none());
+        assert!(
+            parse("type \"the word\"").is_some(),
+            "quoted text is always literal"
+        );
         assert!(parse("compare the prices in my open tabs").is_none());
         assert!(parse("").is_none());
     }

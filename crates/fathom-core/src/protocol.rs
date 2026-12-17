@@ -11,7 +11,7 @@ Actions: click{element_id}, double_click{element_id}, right_click{element_id}, t
 scroll{element_id,direction}, focus_window{title}, open_app{name}, set_value{element_id,value}, toggle{element_id}, \
 select{element_id}, window{title,op}, move_window{title,monitor,side}, done{summary}, fail{reason}.\n\
 Rules: element_id comes from the outline [id]; never guess coordinates; keys look like ctrl+s or enter; \
-use done as soon as the task is complete (check the outline shows it); use fail only if it cannot be done; \
+use done as soon as the task is complete: if your last action worked and the outline (or its value) already shows the result, answer done instead of repeating it; use fail only if it cannot be done; \
 never repeat an action that already had no effect; reply with JSON only.";
 
 /// The strict schema: one variant per action with its required fields.
