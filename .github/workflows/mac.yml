@@ -1,0 +1,21 @@
+name: mac-backend
+on:
+  push:
+    paths: ["crates/fathom-platform-mac/**", "Cargo.toml", ".github/workflows/mac.yml"]
+  pull_request:
+    paths: ["crates/fathom-platform-mac/**", "Cargo.toml", ".github/workflows/mac.yml"]
+jobs:
+  macos:
+    runs-on: macos-14   # Apple silicon; ScreenCaptureKit screenshots need macOS 14+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build -p fathom-platform-mac --all-targets
+      - run: cargo test -p fathom-platform-mac
+      - run: cargo clippy -p fathom-platform-mac --all-targets -- -D warnings
+  linux-portable:
+    runs-on: ubuntu-latest   # pure-Rust parts (keymap, safety) must stay host-independent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p fathom-platform-mac --no-default-features
