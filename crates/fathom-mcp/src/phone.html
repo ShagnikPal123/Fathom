@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fathom</title>
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--ink:#1d1d1f;--mute:#6e6e73;--accent:#0071e3;--stop:#c4161c;--line:#d2d2d7}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--ink:#f5f5f7;--mute:#98989d;--accent:#2997ff;--stop:#ff6961;--line:#38383a}}
+*{box-sizing:border-box}body{margin:0;font:17px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);padding:max(16px,env(safe-area-inset-top)) 16px 24px}
+main{max-width:480px;margin:0 auto;display:grid;gap:14px}
+h1{font-size:28px;margin:8px 0 0;letter-spacing:-.02em}
+.card{background:var(--card);border-radius:18px;padding:16px;display:grid;gap:12px}
+input,textarea{width:100%;font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:12px;padding:12px}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:14px;background:var(--accent);color:#fff;min-height:48px}
+button.stop{background:var(--stop)}button:disabled{opacity:.5}
+.state{font-weight:600}.mute{color:var(--mute);font-size:15px}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Fathom</h1>
+<section class="card" id="pair"><div>Enter the 8-digit code shown on your PC.</div>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" aria-label="Pairing code">
+<button id="pairBtn">Pair this phone</button><div class="mute" id="pairMsg" role="status"></div></section>
+<section id="app" hidden>
+<div class="card"><div class="state" id="state">State: …</div><div class="mute" id="detail"></div>
+<button class="stop" id="stopBtn">Stop everything</button><button id="resumeBtn" hidden>Resume</button></div>
+<div class="card"><textarea id="task" rows="3" maxlength="4000" placeholder="What should Fathom do?" aria-label="Task"></textarea>
+<button id="sendBtn">Send task</button><div class="mute" id="msg" role="status"></div>
+<div class="mute">Risky steps (send, delete, buy) always wait for approval on the PC.</div></div>
+</section></main>
+<script>
+const $=id=>document.getElementById(id),H={"X-Fathom":"1","Content-Type":"application/json"};
+const NAMES={idle:"Idle",running:"Running",awaiting_approval:"Waiting for approval on the PC",stopped:"Stopped"};
+async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:"POST",headers:H,body:JSON.stringify(body)});
+  let j={};try{j=await r.json()}catch(e){}return{ok:r.ok,status:r.status,j}}
+async function refresh(){const r=await api("/api/status");
+  if(r.status===401){$("app").hidden=true;$("pair").hidden=false;return}
+  $("pair").hidden=true;$("app").hidden=false;const s=r.j;
+  $("resumeBtn").hidden=s.state!=="stopped";$("state").textContent="State: "+(NAMES[s.state]||s.state);
+  $("detail").textContent=(s.task?"Task: "+s.task+". ":"")+"Steps: "+s.steps+(s.last_step?". Last: "+s.last_step:"")}
+$("pairBtn").onclick=async()=>{const r=await api("/api/pair",{code:$("code").value});
+  $("pairMsg").textContent=r.ok?"Paired.":(r.j.error||"Failed");if(r.ok)refresh()};
+$("sendBtn").onclick=async()=>{const t=$("task").value.trim();if(!t)return;const r=await api("/api/task",{task:t});
+  $("msg").textContent=r.ok?"Sent.":(r.j.error||"Failed");if(r.ok)$("task").value="";refresh()};
+$("resumeBtn").onclick=async()=>{await api("/api/resume",{});refresh()};
+$("stopBtn").onclick=async()=>{await api("/api/stop",{});refresh()};
+refresh();setInterval(()=>{if(!$("app").hidden)refresh()},2000);
+</script></body></html>
