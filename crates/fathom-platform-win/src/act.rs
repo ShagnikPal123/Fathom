@@ -5,7 +5,7 @@
 //! New code. Design ideas from DeskDive (observation-id fence) and opendive (risky labels)
 //! are noted in docs/REFERENCES.md.
 
-use crate::{Snapshot, WinPlatform, clipboard, input, launch, monitors, windows, winmgmt};
+use crate::{Snapshot, WinPlatform, apps, clipboard, input, launch, monitors, windows, winmgmt};
 use fathom_core::{
     ActError, ActOptions, ActResult, Action, Bounds, Direction, Method, MouseButton, Pattern,
     Place, Target, UiNode, WindowInfo, find_by_name, find_ref, fuzzy_score, parse_chord,
@@ -232,10 +232,26 @@ impl WinPlatform {
         let mons = monitors::list().map_err(|e| ActError::Backend(e.to_string()))?;
         let before_wins = windows::list_with(&mons, true);
         let before: Vec<u64> = before_wins.iter().map(|w| w.id).collect();
-        let r = launch::resolve(name).map_err(ActError::NotFound)?;
-        launch::start(&r).map_err(ActError::Backend)?;
+        // An exact name from the app index (the caller already matched it) starts directly;
+        // anything else goes through the older resolver (paths, URLs, PATH, App Paths).
+        let indexed = apps::load(false).ok().and_then(|(es, _)| {
+            let q = fathom_core::norm(name);
+            let pick = |kind: &str| {
+                es.iter()
+                    .find(|e| e.kind == kind && fathom_core::norm(&e.name) == q)
+                    .cloned()
+            };
+            pick("lnk").or_else(|| pick("uwp")).or_else(|| pick("exe"))
+        });
+        let (key, via) = if let Some(e) = &indexed {
+            apps::start(e).map_err(ActError::Backend)?;
+            (e.name.clone(), "app index")
+        } else {
+            let r = launch::resolve(name).map_err(ActError::NotFound)?;
+            launch::start(&r).map_err(ActError::Backend)?;
+            (r.display.clone(), r.via)
+        };
         let deadline = Instant::now() + Duration::from_millis(wait_ms.unwrap_or(8000));
-        let key = r.display.clone();
         let score = |w: &WindowInfo| {
             fuzzy_score(&key, &w.title)
                 .max(fuzzy_score(&key, w.process_name.trim_end_matches(".exe")))
@@ -260,7 +276,7 @@ impl WinPlatform {
                     true,
                     format!(
                         "started '{}' via {}; window 0x{:x} '{}' ({})",
-                        r.display, r.via, w.id, w.title, w.process_name
+                        key, via, w.id, w.title, w.process_name
                     ),
                 ));
             }
@@ -277,7 +293,7 @@ impl WinPlatform {
                 false,
                 format!(
                     "started '{}' via {}; no new window, but '{}' (0x{:x}) is already open",
-                    r.display, r.via, w.title, w.id
+                    key, via, w.title, w.id
                 ),
             ));
         }
@@ -286,7 +302,7 @@ impl WinPlatform {
             false,
             format!(
                 "started '{}' via {}; no window appeared within the wait",
-                r.display, r.via
+                key, via
             ),
         ))
     }
@@ -841,7 +857,7 @@ impl WinPlatform {
             }
             if !opts.force_simulated {
                 // 1. ValuePattern: no focus, no cursor. Appends to the current value.
-                if h.node.patterns.contains(&Pattern::Value) {
+                if !opts.skip_uia && h.node.patterns.contains(&Pattern::Value) {
                     let p =
                         h.el.get_pattern::<UIValuePattern>()
                             .map_err(|e| uia_err("type", e))?;
@@ -925,6 +941,7 @@ impl WinPlatform {
         let rounds = pages.abs().round().max(1.0) as u32;
         if let Some(h) = &h
             && !opts.force_simulated
+            && !opts.skip_uia
             && h.node.patterns.contains(&Pattern::Scroll)
         {
             let p =
@@ -986,7 +1003,12 @@ impl WinPlatform {
         if !opts.force_simulated
             && let Some(w) = &snap.window
         {
-            let hw = winmgmt::hwnd_of(w);
+            // Prefer the element's own window handle: top-level windows of classic
+            // controls ignore a wheel message aimed at the frame.
+            let hw = h
+                .as_ref()
+                .and_then(|h| native_hwnd(h.el))
+                .unwrap_or_else(|| winmgmt::hwnd_of(w));
             let wparam = ((steps * 120) as i16 as u16 as usize) << 16;
             let lparam = ((y as i16 as u16 as isize) << 16) | (x as i16 as u16 as isize);
             // SAFETY: posting a wheel message to a window handle.

@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 fathom-core = { path = "../fathom-core" }
+fathom-brain = { path = "../fathom-brain" }
 clap = { version = "4.6", features = ["derive"] }
 serde_json.workspace = true
 anyhow = "1"

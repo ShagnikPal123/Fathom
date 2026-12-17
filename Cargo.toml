@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fathom-core", "crates/fathom-platform-win", "crates/fathom-app"]
+members = ["crates/fathom-core", "crates/fathom-platform-win", "crates/fathom-app", "crates/fathom-brain"]
 
 [workspace.package]
 version = "0.1.0"

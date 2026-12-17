@@ -336,6 +336,8 @@ pub struct ActOptions {
     pub idle_wait_ms: u64,
     /// Skip UIA/window-message methods and go straight to simulated input (testing).
     pub force_simulated: bool,
+    /// Skip UI Automation patterns (Value, Scroll) so the window-message fallbacks run (testing).
+    pub skip_uia: bool,
     /// How long a simulated cursor move takes, in milliseconds (0 = jump). Real cursor only.
     pub pointer_ms: u64,
 }
@@ -347,6 +349,7 @@ impl Default for ActOptions {
             idle_ms: 1500,
             idle_wait_ms: 10_000,
             force_simulated: false,
+            skip_uia: false,
             pointer_ms: 0,
         }
     }

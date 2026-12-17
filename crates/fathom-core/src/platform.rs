@@ -22,6 +22,11 @@ impl std::error::Error for PlatformError {}
 pub trait Platform {
     fn observe(&self, req: &ObserveRequest) -> Result<Observation, PlatformError>;
 
+    /// Everything the user can open by name (cached; `refresh` forces a rebuild).
+    fn app_index(&self, _refresh: bool) -> Result<Vec<crate::AppEntry>, PlatformError> {
+        Ok(vec![])
+    }
+
     /// Carry out one action. `observation_id` is the `Observation::id` the caller
     /// read element refs from; refs from any other observation are rejected as stale.
     fn act(

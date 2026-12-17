@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 mod act;
+pub mod apps;
 mod capture;
 mod clipboard;
 mod dpi;
@@ -78,6 +79,12 @@ fn ms(t: Instant) -> f64 {
 }
 
 impl Platform for WinPlatform {
+    fn app_index(&self, refresh: bool) -> Result<Vec<fathom_core::AppEntry>, PlatformError> {
+        apps::load(refresh)
+            .map(|(e, _)| e)
+            .map_err(PlatformError::Backend)
+    }
+
     fn observe(&self, req: &ObserveRequest) -> Result<Observation, PlatformError> {
         let _px = PhysicalPixels::enter().map_err(be)?;
         // Every observation replaces the snapshot, so refs from older ones go stale.

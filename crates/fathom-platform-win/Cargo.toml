@@ -23,4 +23,5 @@ windows-sys = { version = "0.101", features = [
 uiautomation = "0.26.0"
 png = "0.18"
 serde_json.workspace = true
+serde.workspace = true
 

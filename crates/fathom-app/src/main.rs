@@ -6,6 +6,8 @@ use fathom_core::{
 };
 use std::path::PathBuf;
 
+mod runner;
+
 #[derive(Parser)]
 #[command(
     name = "fathom",
@@ -28,6 +30,9 @@ struct ActFlags {
     /// Use simulated input even when a quieter method exists (for testing the fallback).
     #[arg(long)]
     force_input: bool,
+    /// Skip UI Automation patterns so the window-message fallbacks run (for testing them).
+    #[arg(long)]
+    no_uia: bool,
     /// Milliseconds without physical input required before simulated input runs.
     #[arg(long, default_value_t = 1500)]
     idle_ms: u64,
@@ -42,6 +47,58 @@ struct ActFlags {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Do what a request says: instant phrases first, then the model loop.
+    Do {
+        /// What you want, in plain words ("open notes", "move this to my second screen", ...).
+        request: String,
+        /// local (default) | openai | claude
+        #[arg(long)]
+        model: Option<String>,
+        /// Model name for openai/claude (e.g. claude-sonnet-5-5).
+        #[arg(long)]
+        model_name: Option<String>,
+        /// instant | normal | deep
+        #[arg(long, default_value = "normal")]
+        effort: String,
+        /// Plan the first step and print it without acting.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// Window the request is about (default: the foreground window).
+        #[arg(long)]
+        window: Option<String>,
+        /// Do not read or write habit memory.
+        #[arg(long)]
+        no_memory: bool,
+        /// Never ask a model to guess an unknown app name.
+        #[arg(long)]
+        no_model_fallback: bool,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Resume the last interrupted `fathom do` task from its saved state.
+    Continue {
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        model_name: Option<String>,
+        #[arg(long)]
+        max_steps: Option<u32>,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Habit memory: show | forget [phrase] | export [file] | teach <phrase> <meaning>
+    Memory { action: String, args: Vec<String> },
+    /// The installed-app index: list it, rebuild it (--refresh) or test a name (--find).
+    Apps {
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        find: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// List monitors and their layout relative to the primary.
     Monitors {
         #[arg(long)]
@@ -329,6 +386,7 @@ fn opts(f: &ActFlags) -> ActOptions {
         idle_ms: f.idle_ms,
         idle_wait_ms: f.idle_wait_ms,
         force_simulated: f.force_input,
+        skip_uia: f.no_uia,
         pointer_ms: f.pointer_ms,
     }
 }
@@ -405,6 +463,64 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let p = platform();
     let code = match cli.cmd {
+        Cmd::Do {
+            request,
+            model,
+            model_name,
+            effort,
+            dry_run,
+            max_steps,
+            window,
+            no_memory,
+            no_model_fallback,
+            f,
+        } => {
+            let model = match model.as_deref() {
+                None => None,
+                Some(m) => Some(fathom_brain::BrainKind::parse(m).ok_or_else(|| {
+                    anyhow::anyhow!("unknown --model '{m}' (local | openai | claude)")
+                })?),
+            };
+            let effort = fathom_core::Effort::parse(&effort)
+                .ok_or_else(|| anyhow::anyhow!("--effort must be instant, normal or deep"))?;
+            runner::do_request(
+                &p,
+                runner::DoOpts {
+                    request,
+                    model,
+                    model_name,
+                    effort,
+                    dry_run,
+                    max_steps,
+                    window,
+                    no_memory,
+                    no_model_fallback,
+                    act: opts(&f),
+                    json: f.json,
+                },
+            )?
+        }
+        Cmd::Continue {
+            model,
+            model_name,
+            max_steps,
+            f,
+        } => {
+            let model = match model.as_deref() {
+                None => None,
+                Some(m) => Some(
+                    fathom_brain::BrainKind::parse(m)
+                        .ok_or_else(|| anyhow::anyhow!("unknown --model '{m}'"))?,
+                ),
+            };
+            runner::continue_task(&p, model, model_name, opts(&f), f.json, max_steps)?
+        }
+        Cmd::Memory { action, args } => runner::memory_cmd(&action, &args, &p)?,
+        Cmd::Apps {
+            refresh,
+            find,
+            json,
+        } => runner::apps_cmd(&p, refresh, find, json)?,
         Cmd::Monitors { json, resolve } => {
             let m = p.monitors()?;
             if let Some(phrase) = resolve {
