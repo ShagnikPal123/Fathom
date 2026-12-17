@@ -194,9 +194,39 @@ impl Platform for WinPlatform {
         action: &Action,
         opts: &ActOptions,
     ) -> Result<ActResult, ActError> {
+        if fathom_core::is_killed()
+            && !matches!(action, Action::ReleaseAll | Action::Release { .. })
+        {
+            return Err(ActError::Aborted("kill switch pressed".into()));
+        }
         let _px = PhysicalPixels::enter().map_err(|e| ActError::Backend(e.to_string()))?;
-        self.act_inner(observation_id, action, opts)
+        let started = std::time::Instant::now();
+        let r = self
+            .guard(observation_id, action)
+            .and_then(|_| self.act_inner(observation_id, action, opts));
+        log_act(action, &r, started.elapsed().as_secs_f64() * 1000.0);
+        r
     }
+}
+
+/// One JSONL record per action. Text the user may not want kept (typed, pasted or set
+/// values) is reduced to its length.
+fn log_act(action: &Action, r: &Result<ActResult, ActError>, ms: f64) {
+    let mut a = serde_json::to_value(action).unwrap_or_default();
+    if let Some(o) = a.as_object_mut() {
+        for k in ["text", "value"] {
+            if let Some(v) = o.get(k).and_then(|v| v.as_str()).map(|s| s.chars().count()) {
+                o.insert(k.into(), serde_json::json!(format!("<{v} chars>")));
+            }
+        }
+    }
+    let rec = match r {
+        Ok(x) => serde_json::json!({"action": a, "ok": true, "method": x.method,
+            "verified": x.verified, "note": x.note, "ms": ms}),
+        Err(e) => serde_json::json!({"action": a, "ok": false, "error": e.kind(),
+            "detail": e.to_string(), "ms": ms}),
+    };
+    fathom_core::action_log("act", rec);
 }
 
 #[cfg(test)]

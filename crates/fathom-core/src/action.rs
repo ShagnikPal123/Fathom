@@ -281,6 +281,10 @@ pub enum ActError {
     UserActive(String),
     /// Physical input arrived while simulated input was running; it was stopped.
     Aborted(String),
+    /// The target is outside the app/display limit the user set.
+    OutOfScope(String),
+    /// Refused by policy: the user declined, or nobody could be asked.
+    Blocked(String),
     Backend(String),
 }
 
@@ -294,6 +298,8 @@ impl ActError {
             ActError::Unsupported(_) => "unsupported",
             ActError::UserActive(_) => "user_active",
             ActError::Aborted(_) => "aborted",
+            ActError::OutOfScope(_) => "out_of_scope",
+            ActError::Blocked(_) => "blocked",
             ActError::Backend(_) => "backend",
         }
     }
@@ -315,10 +321,12 @@ impl fmt::Display for ActError {
             ),
             ActError::ApprovalRequired { label, word } => write!(
                 f,
-                "approval required: '{label}' looks risky (matched '{word}'). Re-run with --yes to allow"
+                "approval required: '{label}' looks risky (matched '{word}'). Only the person at the keyboard can allow it, from Fathom's on-screen prompt (run it through the tray app)"
             ),
             ActError::UserActive(m) => write!(f, "user is active: {m}"),
             ActError::Aborted(m) => write!(f, "aborted: {m}"),
+            ActError::OutOfScope(m) => write!(f, "out of scope: {m}"),
+            ActError::Blocked(m) => write!(f, "blocked: {m}"),
         }
     }
 }
@@ -328,7 +336,7 @@ impl std::error::Error for ActError {}
 /// Per-call knobs.
 #[derive(Debug, Clone)]
 pub struct ActOptions {
-    /// The caller approved risky labels (`--yes`).
+    /// Set only by the platform after the on-screen prompt was accepted; no CLI flag sets it.
     pub approved: bool,
     /// Simulated input only runs after this long without physical input.
     pub idle_ms: u64,

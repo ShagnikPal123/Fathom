@@ -32,7 +32,7 @@ impl Cancel {
         self.0.store(true, Ordering::SeqCst);
     }
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.load(Ordering::SeqCst) || crate::is_killed()
     }
 }
 

@@ -1,6 +1,7 @@
 //! Fathom core: plain data types and the `Platform` trait. No OS code lives here.
 
 mod action;
+mod actlog;
 mod agent;
 mod appmatch;
 mod chord;
@@ -14,11 +15,13 @@ mod phrase;
 mod platform;
 pub mod protocol;
 mod risk;
+mod safety;
 mod tree;
 mod trim;
 mod types;
 
 pub use action::*;
+pub use actlog::{iso as iso_time, log as action_log, log_dir};
 pub use agent::{
     AgentConfig, Cancel, REPEAT_LIMIT, Report, StepLog, Stop, TaskState, resolve_this,
     run as run_agent,
@@ -36,6 +39,10 @@ pub use phrase::{
 };
 pub use platform::{Platform, PlatformError};
 pub use risk::risky_label;
+pub use safety::{
+    Approver, Scope, ask_approval, check_scope, clear_kill, has_approver, is_killed, request_kill,
+    scope, set_approver, set_scope,
+};
 pub use tree::{WalkState, find_by_name, find_ref};
 pub use trim::Trimmer;
 pub use types::*;

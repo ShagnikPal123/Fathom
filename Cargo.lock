@@ -223,6 +223,7 @@ dependencies = [
  "fathom-core",
  "fathom-platform-win",
  "serde_json",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

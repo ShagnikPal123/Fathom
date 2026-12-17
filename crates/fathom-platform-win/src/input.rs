@@ -283,6 +283,9 @@ pub(crate) fn run<T>(
 ) -> Result<(T, String), ActError> {
     let started = Instant::now();
     loop {
+        if fathom_core::is_killed() {
+            return Err(ActError::Aborted("kill switch pressed".into()));
+        }
         let idle = idle_ms();
         if idle >= opts.idle_ms {
             break;
@@ -320,7 +323,7 @@ pub(crate) fn run<T>(
         s.release_all();
     }
     // Remember our own newest input so the next action does not wait on it.
-    let aborted = s.aborted || PHYSICAL.load(Ordering::SeqCst);
+    let aborted = s.aborted || PHYSICAL.load(Ordering::SeqCst) || fathom_core::is_killed();
     let mut restored = String::new();
     if !aborted {
         let (cx, cy) = (s.saved_cursor.x, s.saved_cursor.y);
@@ -350,7 +353,7 @@ pub(crate) fn run<T>(
 
 impl Session {
     fn check(&mut self) -> Result<(), ActError> {
-        if PHYSICAL.load(Ordering::SeqCst) {
+        if PHYSICAL.load(Ordering::SeqCst) || fathom_core::is_killed() {
             self.aborted = true;
             self.release_all();
             return Err(ActError::Aborted(

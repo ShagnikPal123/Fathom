@@ -7,7 +7,12 @@ use fathom_core::{
 use std::path::PathBuf;
 
 mod bench;
+mod doctor;
 mod runner;
+mod sound;
+mod status;
+#[cfg(windows)]
+mod tray;
 
 #[derive(Parser)]
 #[command(
@@ -15,6 +20,15 @@ mod runner;
     about = "Fathom: see the screen and act on it, quietly, without taking over the mouse"
 )]
 struct Cli {
+    /// Run here even when the tray app is running.
+    #[arg(long, global = true)]
+    local: bool,
+    /// Only act on this app (process name or title fragment).
+    #[arg(long, global = true)]
+    only_app: Option<String>,
+    /// Only act on this display (id, as shown by `fathom monitors`).
+    #[arg(long, global = true)]
+    only_display: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -22,9 +36,6 @@ struct Cli {
 /// Flags shared by every command that acts.
 #[derive(Args, Clone)]
 struct ActFlags {
-    /// Allow actions whose label looks risky (send, delete, buy, pay, install, submit...).
-    #[arg(long)]
-    yes: bool,
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -48,6 +59,12 @@ struct ActFlags {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Run Fathom in the tray: hotkeys, status pill, Stop button, approval prompts.
+    Tray,
+    /// Stop whatever the tray app is doing right now.
+    Stop,
+    /// Check this PC and the setup.
+    Doctor,
     /// Do what a request says: instant phrases first, then the model loop.
     Do {
         /// What you want, in plain words ("open notes", "move this to my second screen", ...).
@@ -400,7 +417,7 @@ fn platform() -> impl Platform + PlatformExt {
 
 fn opts(f: &ActFlags) -> ActOptions {
     ActOptions {
-        approved: f.yes,
+        approved: false,
         idle_ms: f.idle_ms,
         idle_wait_ms: f.idle_wait_ms,
         force_simulated: f.force_input,
@@ -477,10 +494,94 @@ fn run_actions(
     Ok(code)
 }
 
+/// Commands that act on the PC: they are handed to the tray app when it is running, so the
+/// tray's approval prompts, kill switch and status pill apply.
+fn forwardable(c: &Cmd) -> bool {
+    matches!(
+        c,
+        Cmd::Do { .. }
+            | Cmd::Continue { .. }
+            | Cmd::Act { .. }
+            | Cmd::Open { .. }
+            | Cmd::Type { .. }
+            | Cmd::Click { .. }
+            | Cmd::Drag { .. }
+            | Cmd::Hold { .. }
+            | Cmd::Unhold { .. }
+            | Cmd::Paste { .. }
+            | Cmd::Press { .. }
+            | Cmd::Scroll { .. }
+            | Cmd::Focus { .. }
+            | Cmd::Move { .. }
+            | Cmd::Window { .. }
+            | Cmd::Release { .. }
+    )
+}
+
+/// Run a command line (without the program name) in this process. Used by the tray worker.
+pub fn run_argv(argv: &[String]) -> Result<i32> {
+    let cli =
+        Cli::try_parse_from(std::iter::once("fathom".to_string()).chain(argv.iter().cloned()))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    dispatch(cli, platform())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let p = platform();
+    #[cfg(windows)]
+    if !cli.local && forwardable(&cli.cmd) {
+        let argv: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(code) = tray::forward(&argv) {
+            eprintln!("(ran in the tray app; details are in the action log)");
+            if code != 0 {
+                std::process::exit(code);
+            }
+            return Ok(());
+        }
+    }
+    let code = dispatch(cli, platform())?;
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
+fn dispatch(cli: Cli, p: impl Platform + PlatformExt) -> Result<i32> {
+    fathom_core::set_scope(fathom_core::Scope {
+        app: cli.only_app.clone(),
+        display: cli.only_display.clone(),
+    });
     let code = match cli.cmd {
+        Cmd::Tray => {
+            #[cfg(windows)]
+            {
+                tray::run()?
+            }
+            #[cfg(not(windows))]
+            {
+                bail!("the tray app is Windows-only for now")
+            }
+        }
+        Cmd::Stop => {
+            #[cfg(windows)]
+            {
+                match tray::control("stop") {
+                    Some(_) => {
+                        println!("stop sent to the tray app");
+                        0
+                    }
+                    None => {
+                        eprintln!("no tray app is running");
+                        1
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                1
+            }
+        }
+        Cmd::Doctor => doctor::run(&p)?,
         Cmd::Do {
             request,
             model,
@@ -635,7 +736,7 @@ fn main() -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&obs)?);
                 eprintln!("total {total:.1} ms");
-                return Ok(());
+                return Ok(0);
             }
             print!("{}", format_monitors(&obs.monitors));
             if let Some(e) = &obs.ui_error {
@@ -846,8 +947,5 @@ fn main() -> Result<()> {
             run_actions(&p, window.or(win), observation, actions, &f)?
         }
     };
-    if code != 0 {
-        std::process::exit(code);
-    }
-    Ok(())
+    Ok(code)
 }

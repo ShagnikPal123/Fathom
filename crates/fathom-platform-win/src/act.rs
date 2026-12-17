@@ -177,6 +177,91 @@ impl WinPlatform {
     // ---------- windows ----------
 
     /// First window whose title is exactly, else contains, `title` (case-insensitive).
+    /// Policy checks that run before every action: app/display limit, Fathom's own windows
+    /// are off limits, and closing a window with unsaved changes needs the person's yes.
+    pub(crate) fn guard(&self, obs_id: u64, action: &Action) -> Result<(), ActError> {
+        if matches!(action, Action::ReleaseAll | Action::Release { .. }) {
+            return Ok(());
+        }
+        let scope = fathom_core::scope();
+        let limited = scope != fathom_core::Scope::default();
+        let by_title = match action {
+            Action::FocusWindow { title }
+            | Action::WindowMove { title, .. }
+            | Action::WindowOp { title, .. } => Some(title.as_str()),
+            Action::Key {
+                window: Some(w), ..
+            } => Some(w.as_str()),
+            _ => None,
+        };
+        if let (Action::LaunchApp { name, .. }, Some(app)) = (action, &scope.app)
+            && !name
+                .to_lowercase()
+                .contains(&app.to_lowercase().replace(".exe", ""))
+        {
+            return Err(ActError::OutOfScope(format!(
+                "launching '{name}' is outside the app limit '{app}'"
+            )));
+        }
+        let win: Option<WindowInfo> = match by_title {
+            Some(t) => self.find_window(t).ok(),
+            None if matches!(action, Action::LaunchApp { .. }) => None,
+            None => {
+                let from_snap = self
+                    .snap
+                    .borrow()
+                    .as_ref()
+                    .filter(|s| obs_id == 0 || s.id == obs_id)
+                    .and_then(|s| s.window.clone());
+                from_snap.filter(|_| action.uses_elements()).or_else(|| {
+                    let mons = monitors::list().ok()?;
+                    windows::list_with(&mons, true)
+                        .into_iter()
+                        .find(|w| w.focused)
+                })
+            }
+        };
+        if let Some(w) = &win {
+            if w.pid == std::process::id() {
+                return Err(ActError::Blocked(
+                    "Fathom's own windows (approval prompt, stop button) are off limits".into(),
+                ));
+            }
+            if limited {
+                fathom_core::check_scope(&w.process_name, &w.title, w.monitor_id.as_deref())
+                    .map_err(ActError::OutOfScope)?;
+            }
+            if matches!(
+                action,
+                Action::WindowOp {
+                    op: fathom_core::WindowOp::Close,
+                    ..
+                }
+            ) && w.title.starts_with('*')
+            {
+                match fathom_core::ask_approval(&format!(
+                    "close '{}' (it has unsaved changes)",
+                    w.title
+                )) {
+                    Some(true) => {}
+                    Some(false) => {
+                        return Err(ActError::Blocked(format!(
+                            "you declined closing '{}'",
+                            w.title
+                        )));
+                    }
+                    None => {
+                        return Err(ActError::ApprovalRequired {
+                            label: w.title.clone(),
+                            word: "unsaved".into(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn find_window(&self, title: &str) -> Result<WindowInfo, ActError> {
         let mons = monitors::list().map_err(|e| ActError::Backend(e.to_string()))?;
         let wins = windows::list_with(&mons, true);
@@ -761,12 +846,17 @@ impl WinPlatform {
         if opts.approved {
             return Ok(());
         }
-        match risky_label(&node.name) {
-            Some(word) => Err(ActError::ApprovalRequired {
+        let Some(word) = risky_label(&node.name) else {
+            return Ok(());
+        };
+        // Only the person at the keyboard can approve, through the tray app's prompt.
+        match fathom_core::ask_approval(&format!("click '{}' (looks risky: '{word}')", node.name)) {
+            Some(true) => Ok(()),
+            Some(false) => Err(ActError::Blocked(format!("you declined '{}'", node.name))),
+            None => Err(ActError::ApprovalRequired {
                 label: node.name.clone(),
                 word: word.to_string(),
             }),
-            None => Ok(()),
         }
     }
 
