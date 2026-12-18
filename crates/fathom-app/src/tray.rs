@@ -1206,11 +1206,16 @@ fn handle(conn: TcpStream) {
         // Visual testing only (needs FATHOM_SHOW_IN_CAPTURE): put the pill in a given state.
         Some("demo") if std::env::var_os("FATHOM_SHOW_IN_CAPTURE").is_some() => {
             let text = v["text"].as_str().unwrap_or("").to_string();
+            fathom_core::clear_kill();
             match v["phase"].as_str().unwrap_or("") {
                 "working" => status::set(Phase::Working, text),
                 "listening" => status::set(Phase::Listening, text),
                 "done" => status::set(Phase::Done, text),
                 "error" => status::set(Phase::Error, text),
+                // SAFETY: posting the tray's own "Ask Fathom" menu command to its host window.
+                "ask" => unsafe {
+                    PostMessageW(hw(&HOST), WM_COMMAND, ID_ASK, 0);
+                },
                 "approval" => {
                     std::thread::spawn(move || {
                         use fathom_core::Approver;
