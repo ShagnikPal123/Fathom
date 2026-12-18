@@ -600,7 +600,9 @@ impl WinPlatform {
         // Refs are only meaningful for the observation that produced them. Names and
         // implicit targets may use id 0 for "the latest".
         let strict = matches!(explicit_ref, Some(Target::Ref(_)))
-            || matches!(action, Action::Drag { from, to, .. } if drag_ref(from) || drag_ref(to));
+            || matches!(action, Action::Drag { from, to, .. } if drag_ref(from) || drag_ref(to))
+            || matches!(action, Action::Annotate { at, to, .. }
+                if drag_ref(at) || to.as_ref().is_some_and(drag_ref));
         if obs_id != snap.id && (strict || obs_id != 0) {
             return Err(ActError::Stale {
                 given: obs_id,
@@ -631,8 +633,61 @@ impl WinPlatform {
                 .elements
                 .get(node.ref_id as usize - 1)
                 .ok_or_else(|| ActError::NotFound("element is not live".into()))?;
+            // The drawn agent cursor glides to whatever Fathom is about to work on.
+            if let Some((x, y)) = center(&node.bounds) {
+                fathom_core::cursor_to(x, y);
+            }
             Ok(Hit { node, el })
         };
+
+        // Teach-me mode: point at what to do instead of doing it.
+        if fathom_core::is_teach() {
+            let hint = match action {
+                Action::Invoke { target }
+                | Action::Toggle { target }
+                | Action::Select { target }
+                | Action::Expand { target }
+                | Action::Collapse { target }
+                | Action::ScrollIntoView { target } => Some((lookup(target)?, None)),
+                Action::Click {
+                    target: Some(target),
+                    ..
+                } => Some((lookup(target)?, None)),
+                Action::SetValue { target, value } => Some((lookup(target)?, Some(value.as_str()))),
+                Action::Type {
+                    target: Some(target),
+                    text,
+                } => Some((lookup(target)?, Some(text.as_str()))),
+                Action::Paste {
+                    target: Some(target),
+                    text,
+                } => Some((lookup(target)?, Some(text.as_str()))),
+                _ => None,
+            };
+            if let Some((h, text)) = hint {
+                let (x, y) = center(&h.node.bounds).unwrap_or((0, 0));
+                let r = (h.node.bounds.width.max(h.node.bounds.height) / 2 + 10) as i32;
+                let label = fathom_core::teach_text(action.verb(), &h.node.name, text);
+                fathom_core::annotate(fathom_core::Annotation {
+                    shape: fathom_core::Shape::Circle,
+                    x,
+                    y,
+                    x2: 0,
+                    y2: 0,
+                    radius: r.clamp(18, 160),
+                    label: label.clone(),
+                    ms: 6000,
+                });
+                return Ok(res(
+                    Method::WindowMgmt,
+                    false,
+                    format!(
+                        "teach mode: pointed at '{}' ({label}); nothing was clicked",
+                        h.node.name
+                    ),
+                ));
+            }
+        }
 
         match action {
             Action::Invoke { target } => {
@@ -675,6 +730,54 @@ impl WinPlatform {
                 };
                 let (a, b) = (xy(from)?, xy(to)?);
                 self.sim_drag(a, b, *button, opts)
+            }
+            Action::Annotate {
+                shape,
+                at,
+                to,
+                label,
+                ms,
+            } => {
+                let pt = |p: &Place| -> Result<((i32, i32), i32), ActError> {
+                    match p {
+                        Place::Point { x, y } => Ok(((*x, *y), 0)),
+                        Place::Element(t) => {
+                            let h = lookup(t)?;
+                            let c = center(&h.node.bounds).ok_or_else(|| {
+                                ActError::Unsupported(format!(
+                                    "'{}' has no on-screen bounds",
+                                    h.node.name
+                                ))
+                            })?;
+                            let r = (h.node.bounds.width.max(h.node.bounds.height) / 2 + 10) as i32;
+                            Ok((c, r.clamp(18, 160)))
+                        }
+                    }
+                };
+                let ((x, y), radius) = pt(at)?;
+                let (x2, y2) = match to {
+                    Some(p) => pt(p)?.0,
+                    None => (x, y),
+                };
+                let drawn = fathom_core::annotate(fathom_core::Annotation {
+                    shape: *shape,
+                    x,
+                    y,
+                    x2,
+                    y2,
+                    radius,
+                    label: label.clone().unwrap_or_default(),
+                    ms: ms.unwrap_or(fathom_core::DEFAULT_MS),
+                });
+                Ok(res(
+                    Method::WindowMgmt,
+                    drawn,
+                    if drawn {
+                        format!("drew {shape:?} at ({x},{y})")
+                    } else {
+                        "no overlay is running (start `fathom tray`); nothing was drawn".into()
+                    },
+                ))
             }
             Action::Paste { text, target } => {
                 // A model may name the window or a pane instead of the text box: when the
