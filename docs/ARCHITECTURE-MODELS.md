@@ -67,3 +67,26 @@ Levers, in suggested order:
 8. Pipeline: run safe first actions while the model plans the rest; risky actions still pass the permission gate (E).
 
 Floor: the app's own launch and animations (a few hundred ms) cannot be removed, so the simple case bottoms out near 0.4-0.5 s.
+
+## Act while the user speaks (design; nothing built or measured)
+Streaming STT emits partial transcripts every 100-200 ms. An incremental rule parser reads the **stable prefix** (words unchanged for two updates and behind the recognizer lookahead; Moonshine v2 lookahead ~80 ms, S) and emits one-step stages. A plan ledger stores every early action with its undo; at end of speech the final parse is reconciled: matching stages commit, differing ones roll back, missing ones run.
+Also: prefill the fixed prompt (system + schema + outline) into the KV cache while the user talks, so only ~20 transcript tokens remain at the end (E, saves ~70 ms/step); redo if the screen changes.
+
+| Class | Examples | Early? | Undo |
+|---|---|---|---|
+| S0 invisible | resolve app name, warm model lane, read target outline, load coding model | yes, even on unstable words | none needed |
+| S1 visible, reversible | launch/focus app, switch tab, scroll | yes, after the name is stable (2 agreeing partials) | close the app Fathom launched (only if nothing typed), refocus previous window |
+| S2 dictation | type words into a field | yes, stable words only; hold back the last 1-2 | delete the changed tail and retype; fallback Ctrl+Z |
+| S3 irreversible / external | send, delete, buy, install, submit, credentials, overwrite, close without saving, Enter in a chat box | never; waits for final transcript and permission prompt | n/a |
+
+Rules: early action only for S0-S2, stable words, recorded undo, verifiable target (an app Fathom opened or a field the user named; early typing only into an empty field). Trigger words (send, delete, pay, buy, install) make the parser hold everything after them. Cancel phrases ("no", "wait", "scratch that", "cancel") roll back all uncommitted stages. Overlay marks early actions "tentative". Kill hotkey stops and undoes tentative stages. If more than 1 in 100 early actions are rolled back in testing, raise the stability bar or turn the feature off.
+
+Latency from end of speech (all E):
+| Command | Original | After levers 1-8 | + act while speaking |
+|---|--:|--:|--:|
+| "Open Notepad" | 900 ms | 460 ms | ~150-250 ms |
+| "Write hello world" (Notepad open) | ~1,000 ms | ~600 ms | ~100 ms |
+| "Open Notepad and type hello world" | ~1,500-2,500 ms | ~800 ms | ~350 ms |
+| Long command (~10 steps) | 7,350 ms | 3,550 ms | ~2,500 ms |
+
+Test plan: record the user's own voice commands; measure partial-transcript instability, rollback rate, and end-of-speech-to-done time.
