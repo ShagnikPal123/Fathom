@@ -8,10 +8,14 @@ use std::time::Duration;
 
 fn calibrate(speech_db: f32, noise_db: f32) -> Result<(Calibration, Vec<Advice>), Advice> {
     let mut c = Calibrator::new();
-    for f in noise(2.0, noise_db, 1).chunks_exact(FRAME_LEN) {
+    for f in noise(2.0, noise_db, 1).as_chunks::<FRAME_LEN>().0.iter() {
         c.add_noise_frame(f);
     }
-    for f in speech(3.0, speech_db, noise_db, 2).chunks_exact(FRAME_LEN) {
+    for f in speech(3.0, speech_db, noise_db, 2)
+        .as_chunks::<FRAME_LEN>()
+        .0
+        .iter()
+    {
         c.add_speech_frame(f);
     }
     c.finish()
@@ -36,7 +40,7 @@ fn far_mic_and_noisy_room_produce_advice() {
 #[test]
 fn nothing_said_is_reported() {
     let mut c = Calibrator::new();
-    for f in noise(2.0, -60.0, 1).chunks_exact(FRAME_LEN) {
+    for f in noise(2.0, -60.0, 1).as_chunks::<FRAME_LEN>().0.iter() {
         c.add_noise_frame(f);
         c.add_speech_frame(f);
     }
