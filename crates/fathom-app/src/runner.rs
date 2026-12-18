@@ -358,7 +358,14 @@ fn action_to_store(original: &Action, executed: &Action) -> Action {
 }
 
 fn run_model_task(p: &dyn Platform, o: DoOpts, _mem: &mut Memory) -> Result<i32> {
-    let kind = o.model.unwrap_or(BrainKind::Local);
+    let kind = o
+        .model
+        .or_else(|| {
+            let t = std::fs::read_to_string(fathom_core::home_dir().join("config.json")).ok()?;
+            let v: serde_json::Value = serde_json::from_str(&t).ok()?;
+            BrainKind::parse(v["brain"].as_str()?)
+        })
+        .unwrap_or(BrainKind::Local);
     let model = build_brain(kind, o.model_name.as_deref())?;
     model.warm_up();
     let state = TaskState::new(&o.request, o.effort, &model.name(), o.window.clone());
