@@ -33,13 +33,23 @@ pub fn levenshtein(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
-const GREETINGS: &[&str] = &["hey", "hay", "hi", "hello", "okay", "ok", "yo", "hei", "a", "he"];
+const GREETINGS: &[&str] = &[
+    "hey", "hay", "hi", "hello", "okay", "ok", "yo", "hei", "a", "he",
+];
 /// Common mishearings of "fathom" by small English models.
 const NAME_ALIASES: &[&str] = &[
-    "fathom", "fathoms", "fathem", "fathum", "fadham", "fathon", "phantom", "fathomed", "fathome", "fathem's",
+    "fathom", "fathoms", "fathem", "fathum", "fadham", "fathon", "phantom", "fathomed", "fathome",
+    "fathem's",
 ];
 
-const TWO_WORD_ALIASES: &[(&str, &str)] = &[("father", "them"), ("fat", "home"), ("fat", "om"), ("fath", "om"), ("fat", "thumb"), ("father", "thumb")];
+const TWO_WORD_ALIASES: &[(&str, &str)] = &[
+    ("father", "them"),
+    ("fat", "home"),
+    ("fat", "om"),
+    ("fath", "om"),
+    ("fat", "thumb"),
+    ("father", "thumb"),
+];
 
 fn name_matches(word: &str, name: &str) -> bool {
     if word == name || NAME_ALIASES.contains(&word) {
@@ -83,11 +93,15 @@ pub fn match_wake(text: &str, name: &str) -> Option<WakeMatch> {
         if name == "fathom" && norm.len() > take + 1 {
             let pair = (norm[take].as_str(), norm[take + 1].as_str());
             if TWO_WORD_ALIASES.contains(&pair) {
-                return Some(WakeMatch { rest: aligned[take + 2..].join(" ") });
+                return Some(WakeMatch {
+                    rest: aligned[take + 2..].join(" "),
+                });
             }
         }
         if name_matches(&norm[take], &name) {
-            return Some(WakeMatch { rest: aligned[take + 1..].join(" ") });
+            return Some(WakeMatch {
+                rest: aligned[take + 1..].join(" "),
+            });
         }
     }
     None
@@ -103,7 +117,17 @@ pub enum Control {
 pub fn match_control(text: &str) -> Option<Control> {
     let w = words(text);
     let joined = w.join(" ");
-    const STOPS: &[&str] = &["stop", "cancel", "never mind", "nevermind", "abort", "stop it", "stop that", "hold on", "wait"];
+    const STOPS: &[&str] = &[
+        "stop",
+        "cancel",
+        "never mind",
+        "nevermind",
+        "abort",
+        "stop it",
+        "stop that",
+        "hold on",
+        "wait",
+    ];
     STOPS.contains(&joined.as_str()).then_some(Control::Stop)
 }
 
@@ -121,9 +145,20 @@ pub fn clean_transcript(text: &str) -> String {
         }
     }
     let t = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    const HALLUCINATIONS: &[&str] = &["thank you", "thanks for watching", "you", "bye", "thank you for watching", "."];
+    const HALLUCINATIONS: &[&str] = &[
+        "thank you",
+        "thanks for watching",
+        "you",
+        "bye",
+        "thank you for watching",
+        ".",
+    ];
     let norm = words(&t).join(" ");
-    if norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) { String::new() } else { t }
+    if norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) {
+        String::new()
+    } else {
+        t
+    }
 }
 
 #[cfg(test)]
@@ -143,12 +178,23 @@ mod tests {
 
     #[test]
     fn name_without_greeting() {
-        assert_eq!(match_wake("Fathom open the calculator", "fathom").unwrap().rest, "open the calculator");
+        assert_eq!(
+            match_wake("Fathom open the calculator", "fathom")
+                .unwrap()
+                .rest,
+            "open the calculator"
+        );
     }
 
     #[test]
     fn mishearings() {
-        for t in ["hey phantom open notes", "Hay fathem open notes", "a fathom open notes", "hey father them open notes", "ok fathoms open notes"] {
+        for t in [
+            "hey phantom open notes",
+            "Hay fathem open notes",
+            "a fathom open notes",
+            "hey father them open notes",
+            "ok fathoms open notes",
+        ] {
             let m = match_wake(t, "fathom").unwrap_or_else(|| panic!("no match: {t}"));
             assert_eq!(m.rest, "open notes", "{t}");
         }
@@ -156,7 +202,13 @@ mod tests {
 
     #[test]
     fn rejects_other_speech() {
-        for t in ["open notepad", "hey siri open notepad", "what a nice day", "the fat man said hello", ""] {
+        for t in [
+            "open notepad",
+            "hey siri open notepad",
+            "what a nice day",
+            "the fat man said hello",
+            "",
+        ] {
             assert!(match_wake(t, "fathom").is_none(), "{t}");
         }
     }
@@ -168,7 +220,10 @@ mod tests {
 
     #[test]
     fn custom_name() {
-        assert_eq!(match_wake("hey jarvis do it", "jarvis").unwrap().rest, "do it");
+        assert_eq!(
+            match_wake("hey jarvis do it", "jarvis").unwrap().rest,
+            "do it"
+        );
     }
 
     #[test]

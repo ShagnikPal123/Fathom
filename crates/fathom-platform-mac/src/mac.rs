@@ -1,4 +1,9 @@
-use crate::{ax::{self, Element}, display, input::{self, Input}, types::*};
+use crate::{
+    ax::{self, Element},
+    display,
+    input::{self, Input},
+    types::*,
+};
 use objc2_app_kit::NSWorkspace;
 use objc2_core_graphics::CGPreflightScreenCaptureAccess;
 use std::collections::HashMap;
@@ -21,7 +26,9 @@ pub struct MacPlatform {
 
 fn frontmost_pid() -> Option<i32> {
     // SAFETY-free: NSWorkspace calls are safe in objc2-app-kit 0.3.
-    NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier())
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|a| a.processIdentifier())
 }
 
 fn app_name(pid: i32) -> String {
@@ -33,7 +40,11 @@ fn app_name(pid: i32) -> String {
 
 impl MacPlatform {
     pub fn new() -> Result<Self> {
-        Ok(Self { next_obs: AtomicU64::new(1), snap: Mutex::new(None), input: Input::new() })
+        Ok(Self {
+            next_obs: AtomicU64::new(1),
+            snap: Mutex::new(None),
+            input: Input::new(),
+        })
     }
 
     /// "second screen", "left monitor", ... -> display id, or `None` when it must be asked.
@@ -41,26 +52,42 @@ impl MacPlatform {
         display::resolve(&display::monitors(), phrase)
     }
 
-    fn lookup<T: Clone>(&self, obs: ObservationId, pick: impl FnOnce(&Snapshot) -> Option<T>) -> Result<(T, i32)> {
+    fn lookup<T: Clone>(
+        &self,
+        obs: ObservationId,
+        pick: impl FnOnce(&Snapshot) -> Option<T>,
+    ) -> Result<(T, i32)> {
         let g = self.snap.lock().unwrap();
-        let s = g.as_ref().filter(|s| s.id == obs).ok_or(Error::StaleObservation)?;
+        let s = g
+            .as_ref()
+            .filter(|s| s.id == obs)
+            .ok_or(Error::StaleObservation)?;
         Ok((pick(s).ok_or(Error::StaleObservation)?, s.pid))
     }
 
     fn element(&self, obs: ObservationId, id: u32) -> Result<(Element, i32)> {
-        self.lookup(obs, |s| s.elements.get(&id).cloned()).map_err(|e| match e {
-            Error::StaleObservation => {
-                // Distinguish "old observation" from "bad id".
-                let g = self.snap.lock().unwrap();
-                if g.as_ref().is_some_and(|s| s.id == obs) { Error::UnknownTarget(id) } else { e }
-            }
-            other => other,
-        })
+        self.lookup(obs, |s| s.elements.get(&id).cloned())
+            .map_err(|e| match e {
+                Error::StaleObservation => {
+                    // Distinguish "old observation" from "bad id".
+                    let g = self.snap.lock().unwrap();
+                    if g.as_ref().is_some_and(|s| s.id == obs) {
+                        Error::UnknownTarget(id)
+                    } else {
+                        e
+                    }
+                }
+                other => other,
+            })
     }
 
     fn ax_ok(&self, el: &Element, action: &str) -> Result<ActResult> {
         el.perform(action)?;
-        Ok(ActResult { method: Method::Accessibility, verified: false, note: format!("{action} sent; re-observe to verify") })
+        Ok(ActResult {
+            method: Method::Accessibility,
+            verified: false,
+            note: format!("{action} sent; re-observe to verify"),
+        })
     }
 }
 
@@ -69,7 +96,10 @@ impl Platform for MacPlatform {
         if !ax::is_trusted() {
             return Err(Error::AccessibilityNotTrusted);
         }
-        let pid = req.pid.or_else(frontmost_pid).ok_or_else(|| Error::Os("no frontmost app".into()))?;
+        let pid = req
+            .pid
+            .or_else(frontmost_pid)
+            .ok_or_else(|| Error::Os("no frontmost app".into()))?;
         let app = Element::app(pid);
         let focused_win = app.raw_focused_window_bounds();
         let mut next_id = 1u32;
@@ -102,7 +132,9 @@ impl Platform for MacPlatform {
             if !CGPreflightScreenCaptureAccess() {
                 return Err(Error::ScreenRecordingDenied);
             }
-            Some(crate::capture::screenshot(monitors.iter().find(|m| m.primary).map(|m| m.id))?)
+            Some(crate::capture::screenshot(
+                monitors.iter().find(|m| m.primary).map(|m| m.id),
+            )?)
         } else {
             None
         };
@@ -115,7 +147,14 @@ impl Platform for MacPlatform {
             elements: elements.into_iter().collect(),
             windows: win_map,
         });
-        Ok(Observation { id, monitors, windows, tree, screenshot, truncated })
+        Ok(Observation {
+            id,
+            monitors,
+            windows,
+            tree,
+            screenshot,
+            truncated,
+        })
     }
 
     fn act(&self, obs: ObservationId, action: Action) -> Result<ActResult> {
@@ -140,7 +179,11 @@ impl Platform for MacPlatform {
                 }
                 el.set_string("AXValue", &text)?;
                 let verified = el.string("AXValue").as_deref() == Some(text.as_str());
-                Ok(ActResult { method: Method::Accessibility, verified, note: "set AXValue".into() })
+                Ok(ActResult {
+                    method: Method::Accessibility,
+                    verified,
+                    note: "set AXValue".into(),
+                })
             }
             Action::FocusWindow { window } => {
                 let (w, pid) = self.lookup(obs, |s| s.windows.get(&window).cloned())?;
@@ -148,43 +191,77 @@ impl Platform for MacPlatform {
                 let _ = w.set_bool("AXMain", true);
                 // Bringing a window to the front is the one thing that changes focus by design.
                 let _ = Element::app(pid).set_bool("AXFrontmost", true);
-                Ok(ActResult { method: Method::Accessibility, verified: false, note: "raised; focus changed by request".into() })
+                Ok(ActResult {
+                    method: Method::Accessibility,
+                    verified: false,
+                    note: "raised; focus changed by request".into(),
+                })
             }
             Action::MoveWindow { window, bounds } => {
                 let (w, _) = self.lookup(obs, |s| s.windows.get(&window).cloned())?;
                 w.set_position(bounds.x, bounds.y)?;
                 w.set_size(bounds.w, bounds.h)?;
-                let verified = w.bounds().is_some_and(|b| (b.x - bounds.x).abs() < 2.0 && (b.y - bounds.y).abs() < 2.0);
-                Ok(ActResult { method: Method::Accessibility, verified, note: "window moved via AXPosition/AXSize".into() })
+                let verified = w
+                    .bounds()
+                    .is_some_and(|b| (b.x - bounds.x).abs() < 2.0 && (b.y - bounds.y).abs() < 2.0);
+                Ok(ActResult {
+                    method: Method::Accessibility,
+                    verified,
+                    note: "window moved via AXPosition/AXSize".into(),
+                })
             }
             Action::Key { chord } => {
                 let (_, pid) = self.lookup(obs, |_| Some(()))?;
                 self.input.key_chord(&chord, Some(pid))?;
-                Ok(ActResult { method: Method::PidEvent, verified: false, note: "posted to app pid; some apps ignore background key events".into() })
+                Ok(ActResult {
+                    method: Method::PidEvent,
+                    verified: false,
+                    note: "posted to app pid; some apps ignore background key events".into(),
+                })
             }
             Action::Type { text } => {
                 let (_, pid) = self.lookup(obs, |_| Some(()))?;
                 self.input.type_text(&text, Some(pid))?;
-                Ok(ActResult { method: Method::PidEvent, verified: false, note: "posted to app pid".into() })
+                Ok(ActResult {
+                    method: Method::PidEvent,
+                    verified: false,
+                    note: "posted to app pid".into(),
+                })
             }
             Action::Scroll { dx, dy } => {
                 let (_, pid) = self.lookup(obs, |_| Some(()))?;
                 self.input.scroll(dx, dy, Some(pid))?;
-                Ok(ActResult { method: Method::PidEvent, verified: false, note: "scroll posted to app pid".into() })
+                Ok(ActResult {
+                    method: Method::PidEvent,
+                    verified: false,
+                    note: "scroll posted to app pid".into(),
+                })
             }
             Action::Click { x, y } => {
                 self.lookup(obs, |_| Some(()))?;
                 self.input.click(x, y)?;
-                Ok(ActResult { method: Method::SimulatedInput, verified: false, note: "real cursor used; restored afterwards".into() })
+                Ok(ActResult {
+                    method: Method::SimulatedInput,
+                    verified: false,
+                    note: "real cursor used; restored afterwards".into(),
+                })
             }
             Action::Drag { from, to } => {
                 self.lookup(obs, |_| Some(()))?;
                 self.input.drag(from, to)?;
-                Ok(ActResult { method: Method::SimulatedInput, verified: false, note: "real cursor used; restored afterwards".into() })
+                Ok(ActResult {
+                    method: Method::SimulatedInput,
+                    verified: false,
+                    note: "real cursor used; restored afterwards".into(),
+                })
             }
             Action::Wait { ms } => {
                 std::thread::sleep(Duration::from_millis(ms.min(30_000)));
-                Ok(ActResult { method: Method::None, verified: true, note: String::new() })
+                Ok(ActResult {
+                    method: Method::None,
+                    verified: true,
+                    note: String::new(),
+                })
             }
         }
     }
@@ -201,8 +278,19 @@ impl Platform for MacPlatform {
             "Sandboxed/Electron apps may expose a thin AX tree; Chromium needs AXEnhancedUserInterface/AXManualAccessibility set.".to_string(),
             format!("idle {:.1}s", input::idle_seconds().min(9999.0)),
         ];
-        if !trusted { notes.push("Grant Accessibility: System Settings > Privacy & Security > Accessibility".into()); }
-        if !rec { notes.push("Grant Screen Recording for screenshots".into()); }
-        Capabilities { accessibility_trusted: trusted, screen_recording: rec, background_input: true, notes }
+        if !trusted {
+            notes.push(
+                "Grant Accessibility: System Settings > Privacy & Security > Accessibility".into(),
+            );
+        }
+        if !rec {
+            notes.push("Grant Screen Recording for screenshots".into());
+        }
+        Capabilities {
+            accessibility_trusted: trusted,
+            screen_recording: rec,
+            background_input: true,
+            notes,
+        }
     }
 }

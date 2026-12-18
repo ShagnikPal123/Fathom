@@ -16,11 +16,11 @@ use std::{
 };
 
 use axum::{
+    Json, Router,
     extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -53,7 +53,10 @@ fn new_code() -> String {
 }
 
 fn new_token() -> String {
-    random_bytes::<32>().iter().map(|b| format!("{b:02x}")).collect()
+    random_bytes::<32>()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Compare without early exit on the first differing byte.
@@ -80,7 +83,14 @@ pub struct Phone {
 impl Phone {
     /// New phone state with a fresh pairing code.
     pub fn new(backend: Arc<dyn Backend>) -> Arc<Self> {
-        let p = Arc::new(Self { backend, auth: Mutex::new(Auth { code: None, failures: 0, tokens: vec![] }) });
+        let p = Arc::new(Self {
+            backend,
+            auth: Mutex::new(Auth {
+                code: None,
+                failures: 0,
+                tokens: vec![],
+            }),
+        });
         p.new_pairing_code();
         p
     }
@@ -97,7 +107,10 @@ impl Phone {
     /// The current code, if still valid. Shown on the PC.
     pub fn pairing_code(&self) -> Option<String> {
         let a = self.auth.lock().unwrap();
-        a.code.as_ref().filter(|(_, t)| t.elapsed() < CODE_TTL).map(|(c, _)| c.clone())
+        a.code
+            .as_ref()
+            .filter(|(_, t)| t.elapsed() < CODE_TTL)
+            .map(|(c, _)| c.clone())
     }
 
     /// Forget every paired phone.
@@ -116,7 +129,11 @@ impl Phone {
         };
         if !ok {
             a.failures += 1;
-            return Err(if a.failures >= MAX_PAIR_FAILURES { PairError::Locked } else { PairError::Wrong });
+            return Err(if a.failures >= MAX_PAIR_FAILURES {
+                PairError::Locked
+            } else {
+                PairError::Wrong
+            });
         }
         a.code = None; // one-time
         if a.tokens.len() >= MAX_DEVICES {
@@ -129,7 +146,10 @@ impl Phone {
 
     fn token_ok(&self, headers: &HeaderMap) -> bool {
         let mut presented: Vec<String> = vec![];
-        if let Some(v) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        if let Some(v) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+        {
             if let Some(t) = v.strip_prefix("Bearer ") {
                 presented.push(t.trim().to_string());
             }
@@ -142,7 +162,9 @@ impl Phone {
             }
         }
         let a = self.auth.lock().unwrap();
-        presented.iter().any(|p| a.tokens.iter().fold(false, |acc, t| acc | ct_eq(t, p)))
+        presented
+            .iter()
+            .any(|p| a.tokens.iter().fold(false, |acc, t| acc | ct_eq(t, p)))
     }
 }
 
@@ -182,19 +204,28 @@ struct PairBody {
     code: String,
 }
 
-async fn pair(State(p): State<Arc<Phone>>, headers: HeaderMap, Json(b): Json<PairBody>) -> Response {
+async fn pair(
+    State(p): State<Arc<Phone>>,
+    headers: HeaderMap,
+    Json(b): Json<PairBody>,
+) -> Response {
     if headers.get("x-fathom").and_then(|v| v.to_str().ok()) != Some("1") {
         return err(StatusCode::FORBIDDEN, "missing X-Fathom header");
     }
     match p.try_pair(&b.code) {
         Ok(t) => {
             let mut r = Json(json!({ "ok": true })).into_response();
-            let cookie = format!("fathom_token={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000");
-            r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
+            let cookie =
+                format!("fathom_token={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000");
+            r.headers_mut()
+                .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
             r
         }
         Err(PairError::Wrong) => err(StatusCode::UNAUTHORIZED, "wrong code"),
-        Err(PairError::Locked) => err(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes; make a new code on the PC"),
+        Err(PairError::Locked) => err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many wrong codes; make a new code on the PC",
+        ),
     }
 }
 
@@ -210,7 +241,11 @@ struct TaskBody {
     task: String,
 }
 
-async fn task(State(p): State<Arc<Phone>>, headers: HeaderMap, Json(b): Json<TaskBody>) -> Response {
+async fn task(
+    State(p): State<Arc<Phone>>,
+    headers: HeaderMap,
+    Json(b): Json<TaskBody>,
+) -> Response {
     if let Some(r) = guard(&p, &headers, true) {
         return r;
     }
@@ -265,7 +300,15 @@ pub async fn start(backend: Arc<dyn Backend>, bind: SocketAddr) -> std::io::Resu
     let (tx, rx) = oneshot::channel();
     let app = router(phone.clone());
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).with_graceful_shutdown(async { let _ = rx.await; }).await;
+        let _ = axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = rx.await;
+            })
+            .await;
     });
-    Ok(PhoneHandle { addr, phone, shutdown: Some(tx) })
+    Ok(PhoneHandle {
+        addr,
+        phone,
+        shutdown: Some(tx),
+    })
 }

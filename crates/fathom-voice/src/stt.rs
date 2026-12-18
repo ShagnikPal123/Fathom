@@ -38,7 +38,11 @@ pub struct ScriptedStt {
 
 impl ScriptedStt {
     pub fn new<I: IntoIterator<Item = S>, S: Into<String>>(replies: I) -> Self {
-        Self { replies: replies.into_iter().map(Into::into).collect(), last: String::new(), calls: Vec::new() }
+        Self {
+            replies: replies.into_iter().map(Into::into).collect(),
+            last: String::new(),
+            calls: Vec::new(),
+        }
     }
 }
 
@@ -48,7 +52,10 @@ impl Stt for ScriptedStt {
         if let Some(r) = self.replies.pop_front() {
             self.last = r;
         }
-        Ok(Transcript { text: self.last.clone(), took: Duration::ZERO })
+        Ok(Transcript {
+            text: self.last.clone(),
+            took: Duration::ZERO,
+        })
     }
     fn name(&self) -> String {
         "scripted".into()
@@ -63,7 +70,9 @@ mod whisper_backend {
     use super::*;
     use crate::audio::SAMPLE_RATE;
     use std::time::Instant;
-    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
+    use whisper_rs::{
+        FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+    };
 
     #[derive(Clone, Debug)]
     pub struct WhisperConfig {
@@ -77,7 +86,12 @@ mod whisper_backend {
 
     impl WhisperConfig {
         pub fn new(model_path: impl Into<String>) -> Self {
-            Self { model_path: model_path.into(), threads: 4, use_gpu: true, language: Some("en".into()) }
+            Self {
+                model_path: model_path.into(),
+                threads: 4,
+                use_gpu: true,
+                language: Some("en".into()),
+            }
         }
     }
 
@@ -95,9 +109,19 @@ mod whisper_backend {
             cp.use_gpu(cfg.use_gpu);
             let ctx = WhisperContext::new_with_params(&cfg.model_path, cp)
                 .map_err(|e| VoiceError::Stt(format!("load {}: {e}", cfg.model_path)))?;
-            let state = ctx.create_state().map_err(|e| VoiceError::Stt(e.to_string()))?;
-            let name = format!("whisper.cpp ({})", cfg.model_path.rsplit(['/', '\\']).next().unwrap_or("model"));
-            Ok(Self { _ctx: ctx, state, cfg, name })
+            let state = ctx
+                .create_state()
+                .map_err(|e| VoiceError::Stt(e.to_string()))?;
+            let name = format!(
+                "whisper.cpp ({})",
+                cfg.model_path.rsplit(['/', '\\']).next().unwrap_or("model")
+            );
+            Ok(Self {
+                _ctx: ctx,
+                state,
+                cfg,
+                name,
+            })
         }
 
         /// Run once on silence so the first real request does not pay for lazy
@@ -133,12 +157,17 @@ mod whisper_backend {
             p.set_print_timestamps(false);
             p.set_suppress_blank(true);
             p.set_temperature(0.0);
-            self.state.full(p, audio).map_err(|e| VoiceError::Stt(e.to_string()))?;
+            self.state
+                .full(p, audio)
+                .map_err(|e| VoiceError::Stt(e.to_string()))?;
             let mut text = String::new();
             for seg in self.state.as_iter() {
                 text.push_str(&seg.to_string());
             }
-            Ok(Transcript { text: text.trim().to_string(), took: t.elapsed() })
+            Ok(Transcript {
+                text: text.trim().to_string(),
+                took: t.elapsed(),
+            })
         }
         fn name(&self) -> String {
             self.name.clone()
@@ -152,7 +181,10 @@ pub struct FnStt<F: FnMut(&[f32]) -> String + Send>(pub F);
 
 impl<F: FnMut(&[f32]) -> String + Send> Stt for FnStt<F> {
     fn transcribe(&mut self, pcm: &[f32]) -> Result<Transcript, VoiceError> {
-        Ok(Transcript { text: (self.0)(pcm), took: Duration::ZERO })
+        Ok(Transcript {
+            text: (self.0)(pcm),
+            took: Duration::ZERO,
+        })
     }
     fn name(&self) -> String {
         "fn".into()

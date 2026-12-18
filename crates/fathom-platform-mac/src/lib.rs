@@ -40,6 +40,11 @@ impl Platform for MacPlatform {
     }
     fn release_all(&self) {}
     fn capabilities(&self) -> Capabilities {
-        Capabilities { accessibility_trusted: false, screen_recording: false, background_input: false, notes: vec!["not macOS".into()] }
+        Capabilities {
+            accessibility_trusted: false,
+            screen_recording: false,
+            background_input: false,
+            notes: vec!["not macOS".into()],
+        }
     }
 }

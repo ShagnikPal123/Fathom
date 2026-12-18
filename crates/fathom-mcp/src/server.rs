@@ -8,9 +8,10 @@
 use std::sync::Arc;
 
 use rmcp::{
+    ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
-    tool, tool_handler, tool_router, ServerHandler,
+    tool, tool_handler, tool_router,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -49,7 +50,9 @@ pub struct FathomServer {
 }
 
 fn json_result(v: &impl serde::Serialize) -> CallToolResult {
-    CallToolResult::success(vec![ContentBlock::text(serde_json::to_string_pretty(v).unwrap_or_default())])
+    CallToolResult::success(vec![ContentBlock::text(
+        serde_json::to_string_pretty(v).unwrap_or_default(),
+    )])
 }
 
 fn tool_error(msg: impl Into<String>) -> CallToolResult {
@@ -64,7 +67,10 @@ fn backend_error(e: BackendError) -> CallToolResult {
 impl FathomServer {
     /// Create a server over a backend.
     pub fn new(backend: Arc<dyn Backend>) -> Self {
-        Self { backend, tool_router: Self::tool_router() }
+        Self {
+            backend,
+            tool_router: Self::tool_router(),
+        }
     }
 
     /// Observe the desktop: UI outline, monitors and an optional screenshot.
@@ -73,7 +79,10 @@ impl FathomServer {
         description = "Look at the desktop. Returns a text outline of the UI (one line per element with a ref id), the monitor layout and, unless screenshot=false, a PNG. Prefer the outline: it is cheaper and exact. Call this before fathom_act and again after the screen changes.",
         annotations(read_only_hint = true)
     )]
-    pub async fn fathom_observe(&self, Parameters(req): Parameters<ObserveRequest>) -> CallToolResult {
+    pub async fn fathom_observe(
+        &self,
+        Parameters(req): Parameters<ObserveRequest>,
+    ) -> CallToolResult {
         match self.backend.observe(req).await {
             Err(e) => backend_error(e),
             Ok(obs) => {
@@ -103,13 +112,23 @@ impl FathomServer {
         if p.action.to_string().len() > MAX_ACTION_LEN {
             return tool_error("action too large");
         }
-        let req = ActRequest { observation_id: p.observation_id, action: p.action };
+        let req = ActRequest {
+            observation_id: p.observation_id,
+            action: p.action,
+        };
         match self.backend.act(req).await {
             Err(e) => backend_error(e),
             Ok(outcome) => {
-                let is_ok = matches!(outcome, ActOutcome::Done { .. } | ActOutcome::NeedsApproval { .. });
+                let is_ok = matches!(
+                    outcome,
+                    ActOutcome::Done { .. } | ActOutcome::NeedsApproval { .. }
+                );
                 let r = json_result(&outcome);
-                if is_ok { r } else { CallToolResult::error(r.content) }
+                if is_ok {
+                    r
+                } else {
+                    CallToolResult::error(r.content)
+                }
             }
         }
     }

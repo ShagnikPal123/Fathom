@@ -68,7 +68,15 @@ pub struct Vad {
 
 impl Vad {
     pub fn new(cfg: VadConfig) -> Self {
-        Self { cfg, floor_db: -60.0, speaking: false, loud_run: 0, quiet_run: 0, voiced_frames: 0, total_frames: 0 }
+        Self {
+            cfg,
+            floor_db: -60.0,
+            speaking: false,
+            loud_run: 0,
+            quiet_run: 0,
+            voiced_frames: 0,
+            total_frames: 0,
+        }
     }
 
     pub fn config(&self) -> &VadConfig {
@@ -92,8 +100,10 @@ impl Vad {
     /// (self-sound gate, or the agent is talking and `extra_db` raises the bar).
     pub fn process(&mut self, frame: &[f32], block_start: bool, extra_db: f32) -> VadEvent {
         let db = to_db(rms(frame));
-        let start_thr = (self.floor_db + self.cfg.start_db_over_floor + extra_db).max(self.cfg.min_trigger_db);
-        let keep_thr = (self.floor_db + self.cfg.keep_db_over_floor).max(self.cfg.min_trigger_db - 4.0);
+        let start_thr =
+            (self.floor_db + self.cfg.start_db_over_floor + extra_db).max(self.cfg.min_trigger_db);
+        let keep_thr =
+            (self.floor_db + self.cfg.keep_db_over_floor).max(self.cfg.min_trigger_db - 4.0);
 
         if !self.speaking {
             // Learn the floor only from quiet frames: fall fast, rise slowly.
@@ -140,7 +150,11 @@ impl Vad {
         let voiced_ms = self.voiced_frames * FRAME_MS;
         self.voiced_frames = 0;
         self.total_frames = 0;
-        if voiced_ms < self.cfg.min_speech_ms { VadEvent::Discard } else { ev }
+        if voiced_ms < self.cfg.min_speech_ms {
+            VadEvent::Discard
+        } else {
+            ev
+        }
     }
 
     /// Force the detector back to idle (push-to-talk took over, or the mode changed).

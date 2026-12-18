@@ -84,7 +84,10 @@ impl Default for PipelineConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VoiceEvent {
     /// Throttled input level for the setup meter / HUD.
-    Level { db: f32, floor_db: f32 },
+    Level {
+        db: f32,
+        floor_db: f32,
+    },
     SpeechStart,
     /// Hands-free is armed: wake phrase heard (or window closed again with `false`).
     Listening(bool),
@@ -92,15 +95,22 @@ pub enum VoiceEvent {
     WakeHeard,
     /// Live transcript of the command so far. `stable` is the prefix that two
     /// consecutive recognitions agree on; safe to start acting on.
-    Partial { text: String, stable: String },
+    Partial {
+        text: String,
+        stable: String,
+    },
     /// The finished command.
-    Command { text: String },
+    Command {
+        text: String,
+    },
     /// The user spoke while the agent was working or speaking.
     Interrupt,
     /// Spoken stop/cancel.
     Stop,
     /// Speech that was not addressed to Fathom (no wake phrase); text kept only for the log.
-    Ignored { text: String },
+    Ignored {
+        text: String,
+    },
     /// Audio that turned out to be noise or too short.
     Discarded,
     Error(String),
@@ -139,9 +149,23 @@ impl<S: Stt> Pipeline<S> {
     pub fn new(cfg: PipelineConfig, stt: S) -> Self {
         let vad = Vad::new(cfg.vad.clone());
         Self {
-            cfg, stt, vad, preroll: VecDeque::new(), utt: Vec::new(), in_utt: false, ptt: false,
-            clock_ms: 0, level_tick: 0, last_partial_ms: 0, prev_words: Vec::new(), last_partial_text: String::new(),
-            wake_seen: false, ignore_utt: false, interrupted: false, stop_sent: false, window_until_ms: None,
+            cfg,
+            stt,
+            vad,
+            preroll: VecDeque::new(),
+            utt: Vec::new(),
+            in_utt: false,
+            ptt: false,
+            clock_ms: 0,
+            level_tick: 0,
+            last_partial_ms: 0,
+            prev_words: Vec::new(),
+            last_partial_text: String::new(),
+            wake_seen: false,
+            ignore_utt: false,
+            interrupted: false,
+            stop_sent: false,
+            window_until_ms: None,
             agent: AgentState::Idle,
         }
     }
@@ -215,12 +239,18 @@ impl<S: Stt> Pipeline<S> {
     pub fn feed(&mut self, raw: &[f32], ctx: FrameCtx) -> Vec<VoiceEvent> {
         debug_assert_eq!(raw.len(), FRAME_LEN);
         let mut out = Vec::new();
-        let frame: Vec<f32> = raw.iter().map(|s| (s * self.cfg.input_gain).clamp(-1.0, 1.0)).collect();
+        let frame: Vec<f32> = raw
+            .iter()
+            .map(|s| (s * self.cfg.input_gain).clamp(-1.0, 1.0))
+            .collect();
         self.clock_ms += u64::from(FRAME_MS);
 
         self.level_tick += 1;
         if self.level_tick % 5 == 0 {
-            out.push(VoiceEvent::Level { db: to_db(rms(&frame)), floor_db: self.vad.floor_db() });
+            out.push(VoiceEvent::Level {
+                db: to_db(rms(&frame)),
+                floor_db: self.vad.floor_db(),
+            });
         }
         if let Some(t) = self.window_until_ms {
             if self.clock_ms >= t && !self.in_utt {
@@ -235,7 +265,11 @@ impl<S: Stt> Pipeline<S> {
             return out;
         }
 
-        let extra = if self.agent == AgentState::Speaking { self.cfg.speaking_extra_db } else { 0.0 };
+        let extra = if self.agent == AgentState::Speaking {
+            self.cfg.speaking_extra_db
+        } else {
+            0.0
+        };
         match self.vad.process(&frame, ctx.gated, extra) {
             VadEvent::None => {
                 if self.in_utt {
@@ -331,13 +365,16 @@ impl<S: Stt> Pipeline<S> {
             return;
         }
         // Wake mode, not yet addressed: only probe the opening seconds.
-        let addressed = self.wake_seen || self.ptt || self.cfg.mode == Mode::AlwaysOn || self.window_open();
+        let addressed =
+            self.wake_seen || self.ptt || self.cfg.mode == Mode::AlwaysOn || self.window_open();
         if !addressed && self.utt_ms() > u64::from(self.cfg.wake_probe_ms) {
             self.ignore_utt = true; // never heard the wake phrase: stop spending CPU on this speech
             return;
         }
         self.last_partial_ms = self.clock_ms;
-        let Some(text) = self.transcribe_tail(out) else { return };
+        let Some(text) = self.transcribe_tail(out) else {
+            return;
+        };
 
         let mut command = text.clone();
         let mut now_addressed = addressed;
@@ -366,7 +403,10 @@ impl<S: Stt> Pipeline<S> {
         let stable = stable_prefix(&self.prev_words, &cur, &command);
         self.prev_words = cur;
         self.last_partial_text = command.clone();
-        out.push(VoiceEvent::Partial { text: command, stable });
+        out.push(VoiceEvent::Partial {
+            text: command,
+            stable,
+        });
     }
 
     /// End of utterance (VAD silence, push-to-talk release, or length cap).
@@ -374,8 +414,13 @@ impl<S: Stt> Pipeline<S> {
         let in_utt = self.in_utt;
         let skip_stt = self.ignore_utt || !in_utt;
         let loud_enough = via_ptt && self.utt_ms() >= 200 && !self.utt.is_empty();
-        let text = if skip_stt || (via_ptt && !loud_enough) { None } else { self.transcribe_tail(out) };
-        let was_addressed = self.wake_seen || via_ptt || self.cfg.mode == Mode::AlwaysOn || self.window_open();
+        let text = if skip_stt || (via_ptt && !loud_enough) {
+            None
+        } else {
+            self.transcribe_tail(out)
+        };
+        let was_addressed =
+            self.wake_seen || via_ptt || self.cfg.mode == Mode::AlwaysOn || self.window_open();
         let announced = self.wake_seen;
         let stop_sent = self.stop_sent;
         let interrupted = self.interrupted;
@@ -425,7 +470,11 @@ impl<S: Stt> Pipeline<S> {
 /// hypothesis' original spelling/punctuation.
 fn stable_prefix(prev: &[String], cur: &[String], cur_text: &str) -> String {
     let n = prev.iter().zip(cur).take_while(|(a, b)| a == b).count();
-    cur_text.split_whitespace().take(n).collect::<Vec<_>>().join(" ")
+    cur_text
+        .split_whitespace()
+        .take(n)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 trait PushFrame {

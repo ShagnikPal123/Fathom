@@ -95,19 +95,48 @@ pub struct Observation {
 
 #[derive(Debug, Clone)]
 pub enum Action {
-    Invoke { target: u32 },
-    SetValue { target: u32, text: String },
-    Toggle { target: u32 },
-    ScrollIntoView { target: u32 },
-    Scroll { dx: i32, dy: i32 },
-    FocusWindow { window: u32 },
-    MoveWindow { window: u32, bounds: Rect },
+    Invoke {
+        target: u32,
+    },
+    SetValue {
+        target: u32,
+        text: String,
+    },
+    Toggle {
+        target: u32,
+    },
+    ScrollIntoView {
+        target: u32,
+    },
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    FocusWindow {
+        window: u32,
+    },
+    MoveWindow {
+        window: u32,
+        bounds: Rect,
+    },
     /// Chord such as `["cmd","shift","4"]`.
-    Key { chord: Vec<String> },
-    Type { text: String },
-    Click { x: f64, y: f64 },
-    Drag { from: (f64, f64), to: (f64, f64) },
-    Wait { ms: u64 },
+    Key {
+        chord: Vec<String>,
+    },
+    Type {
+        text: String,
+    },
+    Click {
+        x: f64,
+        y: f64,
+    },
+    Drag {
+        from: (f64, f64),
+        to: (f64, f64),
+    },
+    Wait {
+        ms: u64,
+    },
 }
 
 /// Which tier actually performed the action (PLAN.md section 11).

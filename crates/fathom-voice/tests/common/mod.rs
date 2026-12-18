@@ -71,7 +71,9 @@ pub fn run<S: Stt>(p: &mut Pipeline<S>, audio: &[f32], ctx: FrameCtx) -> Vec<(us
 }
 
 pub fn without_levels(ev: Vec<(usize, VoiceEvent)>) -> Vec<(usize, VoiceEvent)> {
-    ev.into_iter().filter(|(_, e)| !matches!(e, VoiceEvent::Level { .. })).collect()
+    ev.into_iter()
+        .filter(|(_, e)| !matches!(e, VoiceEvent::Level { .. }))
+        .collect()
 }
 
 pub fn kinds(ev: &[(usize, VoiceEvent)]) -> Vec<&'static str> {
@@ -95,6 +97,12 @@ pub fn kinds(ev: &[(usize, VoiceEvent)]) -> Vec<&'static str> {
 
 pub fn commands(ev: &[(usize, VoiceEvent)]) -> Vec<String> {
     ev.iter()
-        .filter_map(|(_, e)| if let VoiceEvent::Command { text } = e { Some(text.clone()) } else { None })
+        .filter_map(|(_, e)| {
+            if let VoiceEvent::Command { text } = e {
+                Some(text.clone())
+            } else {
+                None
+            }
+        })
         .collect()
 }

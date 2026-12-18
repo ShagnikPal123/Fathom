@@ -2,10 +2,10 @@
 //!   cargo run -p fathom-voice --features mic --example probe -- devices
 //!   cargo run -p fathom-voice --features mic --example probe -- meter [device]
 //!   cargo run -p fathom-voice --features mic --example probe -- calibrate [device] [out.json]
+use fathom_voice::Input;
 use fathom_voice::audio::{FRAME_LEN, Framer, rms, to_db};
 use fathom_voice::calibration::Calibrator;
 use fathom_voice::capture::{MicCapture, list_input_devices};
-use fathom_voice::Input;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -30,10 +30,16 @@ fn main() {
         }
         return;
     }
-    let dev = args.get(1).filter(|s| !s.ends_with(".json")).map(String::as_str);
+    let dev = args
+        .get(1)
+        .filter(|s| !s.ends_with(".json"))
+        .map(String::as_str);
     let (tx, rx) = mpsc::channel();
     let mic = MicCapture::start(dev, tx).expect("open microphone");
-    println!("mic: {} ({} Hz, {} ch native)", mic.device_name, mic.native_rate, mic.native_channels);
+    println!(
+        "mic: {} ({} Hz, {} ch native)",
+        mic.device_name, mic.native_rate, mic.native_channels
+    );
     match cmd {
         "meter" => collect(&rx, 15.0, |f| {
             let db = to_db(rms(f));
@@ -44,7 +50,9 @@ fn main() {
             let mut c = Calibrator::new();
             println!("Stay quiet for 2 seconds...");
             collect(&rx, 2.0, |f| c.add_noise_frame(f));
-            println!("Now say a sentence at your normal volume, sitting where you normally sit (3 seconds)...");
+            println!(
+                "Now say a sentence at your normal volume, sitting where you normally sit (3 seconds)..."
+            );
             collect(&rx, 3.0, |f| {
                 debug_assert_eq!(f.len(), FRAME_LEN);
                 c.add_speech_frame(f)

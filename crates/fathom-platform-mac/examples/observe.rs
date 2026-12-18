@@ -10,7 +10,10 @@ fn dump(n: &UiNode, depth: usize) {
         n.ref_id,
         n.role,
         n.name,
-        n.value.as_ref().map(|v| format!(" = {v:?}")).unwrap_or_default(),
+        n.value
+            .as_ref()
+            .map(|v| format!(" = {v:?}"))
+            .unwrap_or_default(),
         if n.secure { " (secure, hidden)" } else { "" }
     );
     for c in &n.children {
@@ -25,14 +28,22 @@ fn main() {
     };
     println!("{:#?}", p.capabilities());
     let shot = std::env::args().any(|a| a == "--screenshot");
-    match p.observe(ObserveRequest { screenshot: shot, ..Default::default() }) {
+    match p.observe(ObserveRequest {
+        screenshot: shot,
+        ..Default::default()
+    }) {
         Ok(o) => {
             println!("monitors: {:?}", o.monitors);
             for n in &o.tree {
                 dump(n, 0);
             }
             if let Some(i) = o.screenshot {
-                println!("screenshot {}x{} ({} bytes)", i.width, i.height, i.bgra.len());
+                println!(
+                    "screenshot {}x{} ({} bytes)",
+                    i.width,
+                    i.height,
+                    i.bgra.len()
+                );
             }
         }
         Err(e) => eprintln!("observe failed: {e}"),
