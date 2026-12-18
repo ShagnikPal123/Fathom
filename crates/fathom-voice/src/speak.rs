@@ -44,13 +44,18 @@ mod os_tts {
 
     impl OsSpeaker {
         pub fn new() -> Result<Self, VoiceError> {
-            tts::Tts::default().map(Self).map_err(|e| VoiceError::Audio(e.to_string()))
+            tts::Tts::default()
+                .map(Self)
+                .map_err(|e| VoiceError::Audio(e.to_string()))
         }
     }
 
     impl Speaker for OsSpeaker {
         fn speak(&mut self, text: &str) -> Result<(), VoiceError> {
-            self.0.speak(text, true).map(|_| ()).map_err(|e| VoiceError::Audio(e.to_string()))
+            self.0
+                .speak(text, true)
+                .map(|_| ())
+                .map_err(|e| VoiceError::Audio(e.to_string()))
         }
         fn stop(&mut self) {
             let _ = self.0.stop();

@@ -41,7 +41,10 @@ fn nothing_said_is_reported() {
         c.add_speech_frame(f);
     }
     assert_eq!(c.finish().unwrap_err(), Advice::NoSpeechHeard);
-    assert_eq!(Calibrator::new().finish().unwrap_err(), Advice::NoNoiseSample);
+    assert_eq!(
+        Calibrator::new().finish().unwrap_err(),
+        Advice::NoNoiseSample
+    );
 }
 
 #[test]
@@ -49,10 +52,17 @@ fn calibration_roundtrips_json_and_makes_a_soft_voice_usable() {
     let (cal, _) = calibrate(-56.0, -70.0).unwrap();
     assert_eq!(Calibration::from_json(&cal.to_json()).unwrap(), cal);
     // With the calibration applied a soft voice (below the default trigger floor) is heard.
-    let soft = concat(&[noise(1.0, -70.0, 1), speech(1.5, -56.0, -70.0, 9), noise(1.2, -70.0, 2)]);
+    let soft = concat(&[
+        noise(1.0, -70.0, 1),
+        speech(1.5, -56.0, -70.0, 9),
+        noise(1.2, -70.0, 2),
+    ]);
     let mk = |c: Option<&Calibration>| {
         let mut p = fathom_voice::Pipeline::new(
-            PipelineConfig { mode: Mode::AlwaysOn, ..Default::default() },
+            PipelineConfig {
+                mode: Mode::AlwaysOn,
+                ..Default::default()
+            },
             FnStt(|_: &[f32]| "open notes".to_string()),
         );
         if let Some(c) = c {
@@ -60,7 +70,10 @@ fn calibration_roundtrips_json_and_makes_a_soft_voice_usable() {
         }
         commands(&without_levels(run(&mut p, &soft, Default::default())))
     };
-    assert!(mk(None).is_empty(), "uncalibrated default should miss a very soft voice");
+    assert!(
+        mk(None).is_empty(),
+        "uncalibrated default should miss a very soft voice"
+    );
     assert_eq!(mk(Some(&cal)), vec!["open notes"]);
 }
 
@@ -68,22 +81,38 @@ fn wav_roundtrip(samples: &[f32]) -> Vec<f32> {
     let dir = std::env::temp_dir().join(format!("fathom-voice-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("fixture.wav");
-    let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
     let mut w = hound::WavWriter::create(&path, spec).unwrap();
     for s in samples {
         w.write_sample((s * 32767.0) as i16).unwrap();
     }
     w.finalize().unwrap();
-    let out = hound::WavReader::open(&path).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32768.0).collect();
+    let out = hound::WavReader::open(&path)
+        .unwrap()
+        .into_samples::<i16>()
+        .map(|s| s.unwrap() as f32 / 32768.0)
+        .collect();
     let _ = std::fs::remove_dir_all(dir);
     out
 }
 
 #[test]
 fn threaded_engine_end_to_end_from_a_wav_file() {
-    let audio = wav_roundtrip(&concat(&[noise(1.0, -60.0, 1), speech(2.0, -22.0, -60.0, 5), noise(1.2, -60.0, 2)]));
+    let audio = wav_roundtrip(&concat(&[
+        noise(1.0, -60.0, 1),
+        speech(2.0, -22.0, -60.0, 5),
+        noise(1.2, -60.0, 2),
+    ]));
     let h = spawn(
-        PipelineConfig { mode: Mode::WakePhrase, ..Default::default() },
+        PipelineConfig {
+            mode: Mode::WakePhrase,
+            ..Default::default()
+        },
         FnStt(|_: &[f32]| "Hey Fathom open the calculator".to_string()),
         SelfSoundGate::new(),
     );
@@ -101,7 +130,12 @@ fn threaded_engine_end_to_end_from_a_wav_file() {
         }
     }
     assert!(got.contains(&VoiceEvent::WakeHeard), "{got:?}");
-    assert!(got.contains(&VoiceEvent::Command { text: "open the calculator".into() }), "{got:?}");
+    assert!(
+        got.contains(&VoiceEvent::Command {
+            text: "open the calculator".into()
+        }),
+        "{got:?}"
+    );
     h.shutdown().unwrap();
 }
 
@@ -109,7 +143,10 @@ fn threaded_engine_end_to_end_from_a_wav_file() {
 fn engine_push_to_talk_release_ordering_and_gate_sharing() {
     let gate = SelfSoundGate::new();
     let h = spawn(
-        PipelineConfig { mode: Mode::PushToTalk, ..Default::default() },
+        PipelineConfig {
+            mode: Mode::PushToTalk,
+            ..Default::default()
+        },
         FnStt(|_: &[f32]| "scroll down".to_string()),
         gate.clone(),
     );

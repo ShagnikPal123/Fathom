@@ -3,9 +3,9 @@
 //! Fathom's own sounds. See `docs/VOICE.md`.
 
 pub mod audio;
+pub mod calibration;
 #[cfg(feature = "mic")]
 pub mod capture;
-pub mod calibration;
 pub mod engine;
 pub mod gate;
 pub mod pipeline;
@@ -14,8 +14,8 @@ pub mod stt;
 pub mod vad;
 pub mod wake;
 
-pub use engine::{Ctl, Input, VoiceHandle, spawn};
 pub use calibration::{Advice, Calibration, Calibrator};
+pub use engine::{Ctl, Input, VoiceHandle, spawn};
 pub use gate::SelfSoundGate;
 pub use pipeline::{AgentState, FrameCtx, Mode, Pipeline, PipelineConfig, VoiceEvent};
 pub use stt::{Stt, Transcript, VoiceError};

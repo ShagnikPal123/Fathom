@@ -2,7 +2,9 @@
 //! origin top-left of the primary display, y down), the same space AX uses.
 
 use crate::types::*;
-use objc2_core_graphics::{CGDisplayBounds, CGDisplayIsMain, CGDisplayPixelsWide, CGGetActiveDisplayList};
+use objc2_core_graphics::{
+    CGDisplayBounds, CGDisplayIsMain, CGDisplayPixelsWide, CGGetActiveDisplayList,
+};
 
 pub fn monitors() -> Vec<Monitor> {
     let mut ids = [0u32; 16];
@@ -19,8 +21,17 @@ pub fn monitors() -> Vec<Monitor> {
             let px = CGDisplayPixelsWide(id) as f64;
             Monitor {
                 id,
-                bounds: Rect { x: b.origin.x, y: b.origin.y, w: b.size.width, h: b.size.height },
-                scale: if b.size.width > 0.0 { px / b.size.width } else { 1.0 },
+                bounds: Rect {
+                    x: b.origin.x,
+                    y: b.origin.y,
+                    w: b.size.width,
+                    h: b.size.height,
+                },
+                scale: if b.size.width > 0.0 {
+                    px / b.size.width
+                } else {
+                    1.0
+                },
                 primary: CGDisplayIsMain(id),
             }
         })
@@ -44,10 +55,18 @@ pub fn resolve(mons: &[Monitor], phrase: &str) -> Option<u32> {
             })
             .map(|m| m.id)
     };
-    if p.contains("left") { return pick(|m| m.bounds.x, false); }
-    if p.contains("right") { return pick(|m| m.bounds.x, true); }
-    if p.contains("top") || p.contains("above") { return pick(|m| m.bounds.y, false); }
-    if p.contains("bottom") || p.contains("below") { return pick(|m| m.bounds.y, true); }
+    if p.contains("left") {
+        return pick(|m| m.bounds.x, false);
+    }
+    if p.contains("right") {
+        return pick(|m| m.bounds.x, true);
+    }
+    if p.contains("top") || p.contains("above") {
+        return pick(|m| m.bounds.y, false);
+    }
+    if p.contains("bottom") || p.contains("below") {
+        return pick(|m| m.bounds.y, true);
+    }
     if p.contains("main") || p.contains("primary") || p.contains("first") {
         return mons.iter().find(|m| m.primary).map(|m| m.id);
     }

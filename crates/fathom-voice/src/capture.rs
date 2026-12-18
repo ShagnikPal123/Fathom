@@ -21,7 +21,9 @@ fn err(e: impl std::fmt::Display) -> VoiceError {
 pub fn list_input_devices() -> Result<Vec<String>, VoiceError> {
     let host = cpal::default_host();
     let devices = host.input_devices().map_err(err)?;
-    Ok(devices.filter_map(|d| d.description().ok().map(|d| d.name().to_string())).collect())
+    Ok(devices
+        .filter_map(|d| d.description().ok().map(|d| d.name().to_string()))
+        .collect())
 }
 
 pub struct MicCapture {
@@ -45,7 +47,10 @@ impl MicCapture {
                 .default_input_device()
                 .ok_or_else(|| VoiceError::Audio("no default microphone".into()))?,
         };
-        let device_name = dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "?".into());
+        let device_name = dev
+            .description()
+            .map(|d| d.name().to_string())
+            .unwrap_or_else(|_| "?".into());
         let supported = dev.default_input_config().map_err(err)?;
         let fmt = supported.sample_format();
         let cfg = supported.config();
@@ -57,10 +62,19 @@ impl MicCapture {
             SampleFormat::I16 => build::<i16>(&dev, cfg, rate, ch, tx, on_err)?,
             SampleFormat::I32 => build::<i32>(&dev, cfg, rate, ch, tx, on_err)?,
             SampleFormat::U16 => build::<u16>(&dev, cfg, rate, ch, tx, on_err)?,
-            other => return Err(VoiceError::Audio(format!("unsupported microphone sample format {other:?}"))),
+            other => {
+                return Err(VoiceError::Audio(format!(
+                    "unsupported microphone sample format {other:?}"
+                )));
+            }
         };
         stream.play().map_err(err)?;
-        Ok(Self { _stream: stream, device_name, native_rate: rate, native_channels: ch })
+        Ok(Self {
+            _stream: stream,
+            device_name,
+            native_rate: rate,
+            native_channels: ch,
+        })
     }
 }
 

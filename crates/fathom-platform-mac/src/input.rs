@@ -39,19 +39,30 @@ fn post(ev: &CGEvent, pid: Option<i32>) {
 /// Seconds since the last *hardware* input of any kind (events we post at the session tap
 /// do not update the HID system state counters).
 pub fn idle_seconds() -> f64 {
-    [CGEventType::MouseMoved, CGEventType::LeftMouseDown, CGEventType::KeyDown, CGEventType::ScrollWheel]
-        .into_iter()
-        .map(|t| CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::HIDSystemState, t))
-        .fold(f64::MAX, f64::min)
+    [
+        CGEventType::MouseMoved,
+        CGEventType::LeftMouseDown,
+        CGEventType::KeyDown,
+        CGEventType::ScrollWheel,
+    ]
+    .into_iter()
+    .map(|t| CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::HIDSystemState, t))
+    .fold(f64::MAX, f64::min)
 }
 
 fn cursor() -> CGPoint {
-    CGEvent::new(None).map(|e| CGEvent::location(Some(&e))).unwrap_or(CGPoint { x: 0.0, y: 0.0 })
+    CGEvent::new(None)
+        .map(|e| CGEvent::location(Some(&e)))
+        .unwrap_or(CGPoint { x: 0.0, y: 0.0 })
 }
 
 impl Input {
     pub fn new() -> Self {
-        Self { held_mods: Mutex::new(vec![]), mouse_down: AtomicBool::new(false), stop: AtomicBool::new(false) }
+        Self {
+            held_mods: Mutex::new(vec![]),
+            mouse_down: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+        }
     }
 
     pub fn key_chord(&self, chord: &[String], pid: Option<i32>) -> Result<()> {
@@ -84,9 +95,16 @@ impl Input {
         let units: Vec<u16> = text.encode_utf16().collect();
         for chunk in units.chunks(16) {
             for down in [true, false] {
-                let ev = CGEvent::new_keyboard_event(src.as_deref(), 0, down).ok_or_else(null_ev)?;
+                let ev =
+                    CGEvent::new_keyboard_event(src.as_deref(), 0, down).ok_or_else(null_ev)?;
                 // SAFETY: `chunk` is a valid buffer of `chunk.len()` UTF-16 units.
-                unsafe { CGEvent::keyboard_set_unicode_string(Some(&ev), chunk.len() as _, chunk.as_ptr()) };
+                unsafe {
+                    CGEvent::keyboard_set_unicode_string(
+                        Some(&ev),
+                        chunk.len() as _,
+                        chunk.as_ptr(),
+                    )
+                };
                 post(&ev, pid);
             }
             std::thread::sleep(Duration::from_millis(4));
@@ -95,8 +113,15 @@ impl Input {
     }
 
     pub fn scroll(&self, dx: i32, dy: i32, pid: Option<i32>) -> Result<()> {
-        let ev = CGEvent::new_scroll_wheel_event2(source().as_deref(), CGScrollEventUnit::Pixel, 2, dy, dx, 0)
-            .ok_or_else(null_ev)?;
+        let ev = CGEvent::new_scroll_wheel_event2(
+            source().as_deref(),
+            CGScrollEventUnit::Pixel,
+            2,
+            dy,
+            dx,
+            0,
+        )
+        .ok_or_else(null_ev)?;
         post(&ev, pid);
         Ok(())
     }
@@ -117,7 +142,8 @@ impl Input {
     }
 
     fn mouse(&self, ty: CGEventType, p: CGPoint) -> Result<()> {
-        let ev = CGEvent::new_mouse_event(source().as_deref(), ty, p, CGMouseButton::Left).ok_or_else(null_ev)?;
+        let ev = CGEvent::new_mouse_event(source().as_deref(), ty, p, CGMouseButton::Left)
+            .ok_or_else(null_ev)?;
         post(&ev, None);
         Ok(())
     }
@@ -132,7 +158,10 @@ impl Input {
         self.stop.store(false, Ordering::SeqCst);
         let saved = cursor();
         let result = (|| {
-            let p0 = CGPoint { x: from.0, y: from.1 };
+            let p0 = CGPoint {
+                x: from.0,
+                y: from.1,
+            };
             CGWarpMouseCursorPosition(p0);
             self.mouse(CGEventType::LeftMouseDown, p0)?;
             self.mouse_down.store(true, Ordering::SeqCst);
@@ -140,7 +169,10 @@ impl Input {
                 for i in 1..=12 {
                     self.guard()?;
                     let t = i as f64 / 12.0;
-                    let p = CGPoint { x: from.0 + (to.0 - from.0) * t, y: from.1 + (to.1 - from.1) * t };
+                    let p = CGPoint {
+                        x: from.0 + (to.0 - from.0) * t,
+                        y: from.1 + (to.1 - from.1) * t,
+                    };
                     self.mouse(CGEventType::LeftMouseDragged, p)?;
                     std::thread::sleep(Duration::from_millis(16));
                 }

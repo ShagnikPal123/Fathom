@@ -26,7 +26,10 @@ impl Default for SelfSoundGate {
 
 impl SelfSoundGate {
     pub fn new() -> Self {
-        Self { origin: Instant::now(), until_ms: Arc::new(AtomicU64::new(0)) }
+        Self {
+            origin: Instant::now(),
+            until_ms: Arc::new(AtomicU64::new(0)),
+        }
     }
 
     fn now_ms(&self) -> u64 {

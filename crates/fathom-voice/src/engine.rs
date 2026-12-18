@@ -72,10 +72,20 @@ pub fn spawn<S: Stt + 'static>(cfg: PipelineConfig, stt: S, gate: SelfSoundGate)
         .name("fathom-voice".into())
         .spawn(move || run(cfg, stt, gate, rx, etx))
         .expect("spawn voice thread");
-    VoiceHandle { tx, events: erx, join: Some(join) }
+    VoiceHandle {
+        tx,
+        events: erx,
+        join: Some(join),
+    }
 }
 
-fn run<S: Stt>(cfg: PipelineConfig, stt: S, gate: SelfSoundGate, rx: Receiver<Input>, etx: Sender<VoiceEvent>) {
+fn run<S: Stt>(
+    cfg: PipelineConfig,
+    stt: S,
+    gate: SelfSoundGate,
+    rx: Receiver<Input>,
+    etx: Sender<VoiceEvent>,
+) {
     let mut pipe = Pipeline::new(cfg, stt);
     let mut framer = Framer::default();
     let mut queue: VecDeque<Input> = VecDeque::new();
@@ -89,14 +99,25 @@ fn run<S: Stt>(cfg: PipelineConfig, stt: S, gate: SelfSoundGate, rx: Receiver<In
         for i in rx.try_iter() {
             queue.push_back(i);
         }
-        let pending_samples: usize = queue.iter().map(|i| if let Input::Audio(a) = i { a.len() } else { 0 }).sum();
-        let Some(item) = queue.pop_front() else { continue };
+        let pending_samples: usize = queue
+            .iter()
+            .map(|i| if let Input::Audio(a) = i { a.len() } else { 0 })
+            .sum();
+        let Some(item) = queue.pop_front() else {
+            continue;
+        };
         let events = match item {
             Input::Audio(a) => {
                 let behind = pending_samples > 12 * FRAME_LEN; // > ~240 ms of backlog
                 let mut ev = Vec::new();
                 for f in framer.push(&a) {
-                    ev.extend(pipe.feed(&f, FrameCtx { gated: gate.is_muted(), behind }));
+                    ev.extend(pipe.feed(
+                        &f,
+                        FrameCtx {
+                            gated: gate.is_muted(),
+                            behind,
+                        },
+                    ));
                 }
                 ev
             }

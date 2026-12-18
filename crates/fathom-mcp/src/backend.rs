@@ -169,7 +169,13 @@ impl Default for MockBackend {
     fn default() -> Self {
         Self {
             inner: Mutex::new(MockState {
-                status: Status { state: RunState::Idle, task: None, steps: 0, last_step: None, revision: 0 },
+                status: Status {
+                    state: RunState::Idle,
+                    task: None,
+                    steps: 0,
+                    last_step: None,
+                    revision: 0,
+                },
                 obs_counter: 0,
                 current_obs: None,
                 log: vec![],
@@ -194,19 +200,37 @@ impl Backend for MockBackend {
         s.obs_counter += 1;
         let id = format!("obs-{}", s.obs_counter);
         s.current_obs = Some(id.clone());
-        s.log.push(format!("observe:{}", req.window.clone().unwrap_or_default()));
+        s.log.push(format!(
+            "observe:{}",
+            req.window.clone().unwrap_or_default()
+        ));
         Ok(Observation {
             observation_id: id,
-            outline: "[1] window \"Mock\"\n  [2] button \"OK\" invoke\n  [3] button \"Send\" invoke".into(),
-            monitors: vec![MonitorInfo { index: 0, primary: true, x: 0, y: 0, width: 1920, height: 1080 }],
-            png_base64: if req.screenshot.unwrap_or(true) { Some(TINY_PNG.into()) } else { None },
+            outline:
+                "[1] window \"Mock\"\n  [2] button \"OK\" invoke\n  [3] button \"Send\" invoke"
+                    .into(),
+            monitors: vec![MonitorInfo {
+                index: 0,
+                primary: true,
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            }],
+            png_base64: if req.screenshot.unwrap_or(true) {
+                Some(TINY_PNG.into())
+            } else {
+                None
+            },
         })
     }
 
     async fn act(&self, req: ActRequest) -> Result<ActOutcome, BackendError> {
         let mut s = self.inner.lock().unwrap();
         if s.status.state == RunState::Stopped {
-            return Ok(ActOutcome::Rejected { reason: "session stopped".into() });
+            return Ok(ActOutcome::Rejected {
+                reason: "session stopped".into(),
+            });
         }
         if req.observation_id.is_some() && req.observation_id != s.current_obs {
             return Ok(ActOutcome::Stale);
@@ -222,7 +246,11 @@ impl Backend for MockBackend {
             });
         }
         s.status.steps += 1;
-        Ok(ActOutcome::Done { method: "uia".into(), verified: true, note: String::new() })
+        Ok(ActOutcome::Done {
+            method: "uia".into(),
+            verified: true,
+            note: String::new(),
+        })
     }
 
     async fn start_task(&self, task: String) -> Result<Status, BackendError> {
@@ -231,7 +259,13 @@ impl Backend for MockBackend {
             return Err(BackendError::Invalid("stopped; call resume first".into()));
         }
         s.log.push(format!("task:{task}"));
-        s.status = Status { state: RunState::Running, task: Some(task), steps: 0, last_step: None, revision: s.status.revision + 1 };
+        s.status = Status {
+            state: RunState::Running,
+            task: Some(task),
+            steps: 0,
+            last_step: None,
+            revision: s.status.revision + 1,
+        };
         Ok(s.status.clone())
     }
 

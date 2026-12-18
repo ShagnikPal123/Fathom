@@ -4,9 +4,7 @@
 
 use crate::types::*;
 use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{
-    CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize,
-};
+use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
@@ -51,7 +49,10 @@ impl Element {
     fn raw(&self, attr: &str) -> Option<CFRetained<CFType>> {
         let mut out: *const CFType = std::ptr::null();
         // SAFETY: `out` is a valid out-pointer; on success it holds a +1 retained CFType.
-        let err = unsafe { self.0.copy_attribute_value(&s(attr), NonNull::from(&mut out)) };
+        let err = unsafe {
+            self.0
+                .copy_attribute_value(&s(attr), NonNull::from(&mut out))
+        };
         if err != AXError::Success || out.is_null() {
             return None;
         }
@@ -60,11 +61,15 @@ impl Element {
     }
 
     pub fn string(&self, attr: &str) -> Option<String> {
-        self.raw(attr)?.downcast_ref::<CFString>().map(|v| v.to_string())
+        self.raw(attr)?
+            .downcast_ref::<CFString>()
+            .map(|v| v.to_string())
     }
 
     pub fn bool(&self, attr: &str) -> Option<bool> {
-        self.raw(attr)?.downcast_ref::<CFBoolean>().map(|b| b.as_bool())
+        self.raw(attr)?
+            .downcast_ref::<CFBoolean>()
+            .map(|b| b.as_bool())
     }
 
     fn ax_value<T: Default>(&self, attr: &str, ty: AXValueType) -> Option<T> {
@@ -79,12 +84,21 @@ impl Element {
     pub fn bounds(&self) -> Option<Rect> {
         let p: CGPoint = self.ax_value("AXPosition", AXValueType::CGPoint)?;
         let z: CGSize = self.ax_value("AXSize", AXValueType::CGSize)?;
-        Some(Rect { x: p.x, y: p.y, w: z.width, h: z.height })
+        Some(Rect {
+            x: p.x,
+            y: p.y,
+            w: z.width,
+            h: z.height,
+        })
     }
 
     pub fn children(&self) -> Vec<Element> {
-        let Some(raw) = self.raw("AXChildren") else { return vec![] };
-        let Some(arr) = raw.downcast_ref::<CFArray>() else { return vec![] };
+        let Some(raw) = self.raw("AXChildren") else {
+            return vec![];
+        };
+        let Some(arr) = raw.downcast_ref::<CFArray>() else {
+            return vec![];
+        };
         let mut v = Vec::with_capacity(arr.len());
         for i in 0..arr.len() {
             // SAFETY: index in range; AXChildren holds AXUIElementRef items. We retain
@@ -99,8 +113,12 @@ impl Element {
     }
 
     pub fn windows(&self) -> Vec<Element> {
-        let Some(raw) = self.raw("AXWindows") else { return vec![] };
-        let Some(arr) = raw.downcast_ref::<CFArray>() else { return vec![] };
+        let Some(raw) = self.raw("AXWindows") else {
+            return vec![];
+        };
+        let Some(arr) = raw.downcast_ref::<CFArray>() else {
+            return vec![];
+        };
         (0..arr.len())
             .filter_map(|i| {
                 // SAFETY: as in `children`.
@@ -140,7 +158,11 @@ impl Element {
     }
 
     pub fn set_bool(&self, attr: &str, on: bool) -> Result<()> {
-        let v = if on { CFBoolean::new(true) } else { CFBoolean::new(false) };
+        let v = if on {
+            CFBoolean::new(true)
+        } else {
+            CFBoolean::new(false)
+        };
         // SAFETY: as above.
         check(unsafe { self.0.set_attribute_value(&s(attr), v) }, attr)
     }
@@ -157,7 +179,14 @@ impl Element {
         self.set_ax_value("AXPosition", AXValueType::CGPoint, CGPoint { x, y })
     }
     pub fn set_size(&self, w: f64, h: f64) -> Result<()> {
-        self.set_ax_value("AXSize", AXValueType::CGSize, CGSize { width: w, height: h })
+        self.set_ax_value(
+            "AXSize",
+            AXValueType::CGSize,
+            CGSize {
+                width: w,
+                height: h,
+            },
+        )
     }
 
     pub fn raw_focused_window_bounds(&self) -> Option<Rect> {
@@ -220,7 +249,13 @@ pub fn build_tree(
             Pattern::Invoke
         });
     }
-    if !secure && root.string("AXValue").is_some() && matches!(role_raw.as_str(), "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox") {
+    if !secure
+        && root.string("AXValue").is_some()
+        && matches!(
+            role_raw.as_str(),
+            "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+        )
+    {
         patterns.push(Pattern::Value);
     }
     if actions.iter().any(|a| a == "AXScrollToVisible") {

@@ -31,10 +31,18 @@ pub enum Advice {
 impl Advice {
     pub fn message(&self) -> &'static str {
         match self {
-            Advice::TooQuiet => "Your voice is very quiet compared with the room. Move closer to the mic or raise the mic level in Windows sound settings.",
-            Advice::Clipping => "Your voice is clipping (too loud for the mic). Lower the mic level in Windows sound settings or sit a bit further back.",
-            Advice::NoisyRoom => "The room is noisy. Fathom will still work, but a headset mic will be more reliable.",
-            Advice::NoSpeechHeard => "No speech was heard. Check that the right microphone is selected and not muted.",
+            Advice::TooQuiet => {
+                "Your voice is very quiet compared with the room. Move closer to the mic or raise the mic level in Windows sound settings."
+            }
+            Advice::Clipping => {
+                "Your voice is clipping (too loud for the mic). Lower the mic level in Windows sound settings or sit a bit further back."
+            }
+            Advice::NoisyRoom => {
+                "The room is noisy. Fathom will still work, but a headset mic will be more reliable."
+            }
+            Advice::NoSpeechHeard => {
+                "No speech was heard. Check that the right microphone is selected and not muted."
+            }
             Advice::NoNoiseSample => "No quiet sample was recorded yet.",
         }
     }
@@ -72,7 +80,12 @@ impl Calibrator {
     pub fn finish(&self) -> Result<(Calibration, Vec<Advice>), Advice> {
         let noise_db = self.noise_db().ok_or(Advice::NoNoiseSample)?;
         // Speech frames = the loud ones; the rest is the pauses between words.
-        let loud: Vec<f32> = self.speech_frames_db.iter().copied().filter(|d| *d > noise_db + 8.0).collect();
+        let loud: Vec<f32> = self
+            .speech_frames_db
+            .iter()
+            .copied()
+            .filter(|d| *d > noise_db + 8.0)
+            .collect();
         if loud.len() < 10 {
             return Err(Advice::NoSpeechHeard);
         }
@@ -95,7 +108,15 @@ impl Calibrator {
         vad.keep_db_over_floor = (vad.start_db_over_floor * 0.6).max(4.0);
         // The pipeline measures the floor after gain, so express the absolute minimum there too.
         vad.min_trigger_db = (noise_db + to_db(gain) + 8.0).clamp(-55.0, -35.0);
-        Ok((Calibration { noise_db, speech_db, input_gain: gain, vad }, advice))
+        Ok((
+            Calibration {
+                noise_db,
+                speech_db,
+                input_gain: gain,
+                vad,
+            },
+            advice,
+        ))
     }
 }
 

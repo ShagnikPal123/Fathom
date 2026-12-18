@@ -7,7 +7,8 @@ use screencapturekit::prelude::*;
 use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
 
 pub fn screenshot(display_id: Option<u32>) -> Result<Image> {
-    let content = SCShareableContent::get().map_err(|e| Error::Os(format!("ScreenCaptureKit: {e}")))?;
+    let content =
+        SCShareableContent::get().map_err(|e| Error::Os(format!("ScreenCaptureKit: {e}")))?;
     let displays = content.displays();
     let display = display_id
         .and_then(|id| displays.iter().find(|d| d.display_id() == id))
@@ -24,6 +25,12 @@ pub fn screenshot(display_id: Option<u32>) -> Result<Image> {
         .with_pixel_format(PixelFormat::BGRA);
     let img = SCScreenshotManager::capture_image(&filter, &config)
         .map_err(|e| Error::Os(format!("capture: {e}")))?;
-    let bgra = img.bgra_data().map_err(|e| Error::Os(format!("pixels: {e}")))?;
-    Ok(Image { width: img.width() as u32, height: img.height() as u32, bgra })
+    let bgra = img
+        .bgra_data()
+        .map_err(|e| Error::Os(format!("pixels: {e}")))?;
+    Ok(Image {
+        width: img.width() as u32,
+        height: img.height() as u32,
+        bgra,
+    })
 }

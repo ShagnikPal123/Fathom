@@ -49,10 +49,10 @@ pub fn i16_to_f32(x: i16) -> f32 {
 /// error is far below what speech recognition notices, and it never allocates
 /// per sample.
 pub struct Resampler {
-    step: f64,           // input samples per output sample
-    pos: f64,            // read position into `buf`
-    buf: Vec<f32>,       // filtered input not yet consumed
-    avg_len: usize,      // moving-average window
+    step: f64,      // input samples per output sample
+    pos: f64,       // read position into `buf`
+    buf: Vec<f32>,  // filtered input not yet consumed
+    avg_len: usize, // moving-average window
     window: VecDeque<f32>,
     sum: f32,
 }
@@ -61,7 +61,14 @@ impl Resampler {
     pub fn new(in_rate: u32) -> Self {
         let step = in_rate as f64 / SAMPLE_RATE as f64;
         let avg_len = if step > 1.5 { step.round() as usize } else { 1 };
-        Self { step, pos: 0.0, buf: Vec::new(), avg_len, window: VecDeque::new(), sum: 0.0 }
+        Self {
+            step,
+            pos: 0.0,
+            buf: Vec::new(),
+            avg_len,
+            window: VecDeque::new(),
+            sum: 0.0,
+        }
     }
 
     pub fn process(&mut self, input: &[f32]) -> Vec<f32> {
@@ -100,7 +107,10 @@ impl Framer {
     pub fn push(&mut self, samples: &[f32]) -> Vec<Vec<f32>> {
         self.pending.extend_from_slice(samples);
         let n = self.pending.len() / FRAME_LEN;
-        let frames = self.pending[..n * FRAME_LEN].chunks(FRAME_LEN).map(<[f32]>::to_vec).collect();
+        let frames = self.pending[..n * FRAME_LEN]
+            .chunks(FRAME_LEN)
+            .map(<[f32]>::to_vec)
+            .collect();
         self.pending.drain(..n * FRAME_LEN);
         frames
     }
