@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/hero.svg" alt="Fathom: your PC, handled from below" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+    <img src="assets/hero-light.svg" alt="Fathom: your PC, handled from below" width="100%">
+  </picture>
 </p>
 
 <p align="center">
@@ -19,13 +22,19 @@
 ## What it does
 
 <p align="center">
-  <img src="assets/highlights.svg" alt="Nine Fathom highlights, each labelled measured, building or planned" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/highlights-dark.svg">
+    <img src="assets/highlights-light.svg" alt="Nine Fathom highlights, each labelled measured, building or planned" width="100%">
+  </picture>
 </p>
 
 ## A look at it
 
 <p align="center">
-  <img src="assets/concept-mock.svg" alt="Concept mock of Fathom's floating status pill and command box over Notepad" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/concept-mock-dark.svg">
+    <img src="assets/concept-mock-light.svg" alt="Concept mock of Fathom's floating status pill and command box over Notepad" width="100%">
+  </picture>
 </p>
 
 The picture above is a **concept mock**, not a screenshot. Real screenshots and GIFs go here as soon as the tray app runs (the shot list is in [docs/MEDIA-PLAN.md](docs/MEDIA-PLAN.md)).
@@ -33,7 +42,10 @@ The picture above is a **concept mock**, not a screenshot. Real screenshots and 
 ## Fast, with numbers
 
 <p align="center">
-  <img src="assets/speed.svg" alt="Measured latencies: 0.01 ms rule parse, 16 ms typing, 66 to 128 ms screen read, 194 ms app launch, 155 to 460 ms local AI step" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/speed-dark.svg">
+    <img src="assets/speed-light.svg" alt="Measured latencies: 0.01 ms rule parse, 16 ms typing, 66 to 128 ms screen read, 194 ms app launch, 155 to 460 ms local AI step" width="100%">
+  </picture>
 </p>
 
 All numbers come from one Windows desktop (Ryzen 7 7800X3D, RTX 5070 Ti). Your PC will differ, and Fathom is designed to scale down to smaller models on weaker machines.
@@ -43,7 +55,10 @@ All numbers come from one Windows desktop (Ryzen 7 7800X3D, RTX 5070 Ti). Your P
 Most computer-use agents take over your screen. Fathom starts from the gentlest tool and only goes lower when it must.
 
 <p align="center">
-  <img src="assets/how-it-works.svg" alt="Four rungs: UI Automation, window messages, window control, simulated input. Only the last uses your cursor." width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works-dark.svg">
+    <img src="assets/how-it-works-light.svg" alt="Four rungs: UI Automation, window messages, window control, simulated input. Only the last uses your cursor." width="100%">
+  </picture>
 </p>
 
 Windows has one system cursor and one keyboard focus, so a truly separate second mouse does not exist. Fathom's answer is to act through UI Automation and window messages wherever it can, draw a clearly labelled agent cursor so you can see where it is looking, and use real input only as a last resort. Known limits (admin windows, secure desktop, games and custom-drawn apps) are reported out loud instead of guessed around.
@@ -51,7 +66,10 @@ Windows has one system cursor and one keyboard focus, so a truly separate second
 ## The cheapest brain that can do the job
 
 <p align="center">
-  <img src="assets/brain.svg" alt="Three tiers: rules with no model, a small local model kept warm, and a bigger local or optional Claude model" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brain-dark.svg">
+    <img src="assets/brain-light.svg" alt="Three tiers: rules with no model, a small local model kept warm, and a bigger local or optional Claude model" width="100%">
+  </picture>
 </p>
 
 Simple requests never wake a model. Free-form ones go to a small local model that stays warm in memory. Only long, multi-app tasks reach a bigger brain. Fathom sends the model a compact text outline of the screen rather than a screenshot, which keeps every step small. Design notes: [docs/ROUTER-DESIGN.md](docs/ROUTER-DESIGN.md) and [docs/LOCAL-AI-RESEARCH.md](docs/LOCAL-AI-RESEARCH.md).

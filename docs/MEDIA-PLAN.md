@@ -1,6 +1,6 @@
 # Media plan: real screenshots and GIFs
 
-The README currently uses original SVG illustrations (`assets/*.svg`). The concept mock is labelled as a mock. Once the tray app (M4) runs on the Windows PC, capture the real thing and swap it in. Do not add an image to the README until the file exists.
+The README currently uses original SVG illustrations (`assets/*-dark.svg` and `assets/*-light.svg`). The concept mock is labelled as a mock. Once the tray app (M4) runs on the Windows PC, capture the real thing and swap it in. Do not add an image to the README until the file exists.
 
 ## Capture rules
 - Windows 11, 1920x1080 or larger, dark theme, 100% scaling for the cleanest result (also capture one at 150% to prove DPI handling).
@@ -27,7 +27,7 @@ The README currently uses original SVG illustrations (`assets/*.svg`). The conce
 | 12 | `mac.png` | PNG | The Mac build | highlights card 9 | M7 |
 
 ## Social preview
-`assets/social-preview.png` (1280x640) is ready to upload under GitHub repo Settings > General > Social preview. It is a render of `assets/hero.svg`.
+`assets/social-preview.png` (1280x640) is ready to upload under GitHub repo Settings > General > Social preview. It is a render of the hero on its navy background (the README SVGs themselves are transparent and ship in `-dark` and `-light` variants to match GitHub's themes).
 
 ## Regenerating the art
 Assets are plain SVG written to stay readable at any size and labelled with words and shapes, not colour alone (the owner is colour blind). Edit the SVG directly, or ask for the generator script to be added to the repo if the art will change often.
