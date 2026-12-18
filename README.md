@@ -1,55 +1,97 @@
-# Fathom
-Fathom, a background computer-use agent written in Rust. Speak or type, and it operates your PC, Windows first, Mac second. Works from below, and plugs into Claude through MCP.
+<p align="center">
+  <img src="assets/hero.svg" alt="Fathom: your PC, handled from below" width="100%">
+</p>
 
-## Status: M2 (observe and act from the CLI)
+<p align="center">
+  <b>Fathom</b> is a quiet, open-source agent for Windows that clicks, types, opens and arranges things for you.<br>
+  Say it or type it. It works under your apps, so your mouse and focus stay yours.
+</p>
 
-`fathom` prints what is on screen (monitors, windows, the UI Automation tree, screenshots) and acts on it. Actions try quiet methods first: UI Automation patterns, then window messages, then window management, and only last real mouse and keyboard input. Real input waits until you have been idle for 1.5 s, restores your cursor and foreground window, and stops the moment you touch the mouse or keyboard. Every result says which method ran and whether the effect was observed. The feature list and test results are in [docs/FEATURES.md](docs/FEATURES.md).
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-5ad1e6?style=flat-square&labelColor=06182a">
+  <img alt="Windows first, Mac second" src="https://img.shields.io/badge/Windows%20first-Mac%20second-5ad1e6?style=flat-square&labelColor=06182a">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-5ad1e6?style=flat-square&labelColor=06182a">
+  <img alt="Local AI by default" src="https://img.shields.io/badge/AI-local%20by%20default-5ad1e6?style=flat-square&labelColor=06182a">
+</p>
 
-## Build and run (Windows)
+> **Status, plainly:** Fathom is early. The core (screen reading, acting, the small-task fast path and a local model) is built and timed on a Windows dev PC. The tray app, safety layer, voice, MCP server and Mac port are still being built. Every claim below is labelled **Measured**, **Building** or **Planned**. Nothing here is a mock-up of a result we have not seen.
 
-Needs Rust 1.85+ (edition 2024).
+## What it does
 
-```powershell
-cargo build --release
-.\target\release\fathom.exe monitors
-.\target\release\fathom.exe windows
-.\target\release\fathom.exe observe                      # foreground window
-.\target\release\fathom.exe observe --window notepad --depth 8 --screenshot shot.png
-.\target\release\fathom.exe observe --monitor 2 --screenshot m2.png --no-tree
-.\target\release\fathom.exe observe --json
-```
+<p align="center">
+  <img src="assets/highlights.svg" alt="Nine Fathom highlights, each labelled measured, building or planned" width="100%">
+</p>
 
-## Acting
+## A look at it
 
-```powershell
-fathom open notepad                    # app by fuzzy name, or a file, folder or URL
-fathom type "hello" --window notepad   # UI Automation first; keystrokes only as a last resort
-fathom click "Save" --window notepad   # ref number or element name; --button right, --count 2
-fathom click --at 900,600              # screen point (real cursor, only when you are idle)
-fathom drag "x1,y1" "x2,y2"            # points, refs or names
-fathom hold shift ; fathom unhold shift
-fathom press ctrl+s --window notepad
-fathom paste "text" --window notepad   # clipboard text is restored afterwards
-fathom scroll --window explorer --pages 3
-fathom focus notepad
-fathom move notepad --monitor "second screen" --side left
-fathom window notepad close            # minimize | maximize | restore | close
-fathom monitors --resolve "left monitor"
-fathom act --file actions.json         # scripted: one action or {"window": "...", "actions": [...]}
-```
+<p align="center">
+  <img src="assets/concept-mock.svg" alt="Concept mock of Fathom's floating status pill and command box over Notepad" width="100%">
+</p>
 
-`--window` takes a title substring or a window handle such as `0x1b006f2`. Add `--yes` to allow actions whose label looks risky (send, delete, buy, pay, install, submit...); without it they are refused with exit code 2. Elevated (admin) windows give exit code 3. `--pointer-ms 800` glides the real cursor instead of jumping.
+The picture above is a **concept mock**, not a screenshot. Real screenshots and GIFs go here as soon as the tray app runs (the shot list is in [docs/MEDIA-PLAN.md](docs/MEDIA-PLAN.md)).
 
-Outline format: `[ref] Role 'name' =value [Patterns] disabled @x,y wxh`. Ref ids are stable within one observation only.
+## Fast, with numbers
 
-Limits: elevated (admin) windows are reported as `ELEVATED` and their tree is not read; minimized windows are not listed; apps without an accessibility tree return a sparse tree.
+<p align="center">
+  <img src="assets/speed.svg" alt="Measured latencies: 0.01 ms rule parse, 16 ms typing, 66 to 128 ms screen read, 194 ms app launch, 155 to 460 ms local AI step" width="100%">
+</p>
 
-## Checks
+All numbers come from one Windows desktop (Ryzen 7 7800X3D, RTX 5070 Ti). Your PC will differ, and Fathom is designed to scale down to smaller models on weaker machines.
 
-```powershell
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+## It works from below
 
-See [docs/REFERENCES.md](docs/REFERENCES.md) for credits and licenses.
+Most computer-use agents take over your screen. Fathom starts from the gentlest tool and only goes lower when it must.
+
+<p align="center">
+  <img src="assets/how-it-works.svg" alt="Four rungs: UI Automation, window messages, window control, simulated input. Only the last uses your cursor." width="100%">
+</p>
+
+Windows has one system cursor and one keyboard focus, so a truly separate second mouse does not exist. Fathom's answer is to act through UI Automation and window messages wherever it can, draw a clearly labelled agent cursor so you can see where it is looking, and use real input only as a last resort. Known limits (admin windows, secure desktop, games and custom-drawn apps) are reported out loud instead of guessed around.
+
+## The cheapest brain that can do the job
+
+<p align="center">
+  <img src="assets/brain.svg" alt="Three tiers: rules with no model, a small local model kept warm, and a bigger local or optional Claude model" width="100%">
+</p>
+
+Simple requests never wake a model. Free-form ones go to a small local model that stays warm in memory. Only long, multi-app tasks reach a bigger brain. Fathom sends the model a compact text outline of the screen rather than a screenshot, which keeps every step small. Design notes: [docs/ROUTER-DESIGN.md](docs/ROUTER-DESIGN.md) and [docs/LOCAL-AI-RESEARCH.md](docs/LOCAL-AI-RESEARCH.md).
+
+## Safety is a feature, not a footnote
+
+| | Status |
+|---|---|
+| Asks before send, delete, buy, install or entering credentials | Building |
+| One global hotkey stops everything and releases all held input | Building |
+| Your mouse or keyboard input always wins over the agent | Building |
+| Local action log of every step, on your disk | Building |
+| Limit Fathom to one app or one display | Building |
+
+## Works with Claude, never needs it
+
+Fathom runs on a local model by default: no account and no API key. Claude is an optional plug-in behind the same interface. A built-in MCP server is **Planned**, so Claude (or any MCP client) can say "use Fathom to do this".
+
+## Roadmap
+
+| Milestone | What lands | Status |
+|---|---|---|
+| M1 | Read the screen: windows, monitors and the UI tree | Measured |
+| M2 | Act: UI Automation first, then window messages and window control, then simulated input | Measured |
+| M3 | Agent loop, rules fast path, local model, app index, habit memory | Measured |
+| M4 | Tray app, hotkeys, status pill, kill switch, approvals, first-run setup | Building |
+| M5 | MCP server and Claude skill file | Planned |
+| M6 | Voice: local speech-to-text, wake phrase, spoken replies | Planned |
+| M7 | macOS | Planned |
+
+"Measured" means the milestone was built and run on a Windows PC. Source for these milestones is being published as each one is cleaned up.
+
+## Building and running
+
+Install and build instructions land with the first source release. Fathom is a Rust workspace; Windows is the primary target.
+
+## Thanks
+
+Fathom was shaped by reading open-source work in the same space, including DeskDive and OpenDive (both MIT). The full list of what influenced what, with licenses, lives in `docs/REFERENCES.md` alongside the code.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
