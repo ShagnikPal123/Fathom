@@ -21,3 +21,9 @@ Fathom operates the user's PC in the background, preferring UI Automation over m
 
 ## Action examples
 `{"type":"invoke","target":12}` · `{"type":"set_value","target":4,"text":"hello"}` · `{"type":"key","chord":"ctrl+s"}` · `{"type":"type","text":"hi"}` · `{"type":"scroll","target":7,"dx":0,"dy":-300}`
+
+## Showing the user things
+
+- `fathom_act` accepts an `annotate` action: `{"annotate":{"shape":"circle","at":{"Element":"Save"},"label":"Click here","ms":4000}}` (shapes: `circle`, `arrow` with `to`, `label`). It only draws; no input is sent. It needs the tray app running, otherwise the result says nothing was drawn.
+- Teach-me mode (`fathom --teach do "..."`) points at each element instead of clicking it.
+- Links: `fathom://do?task=open%20notes` runs a task; run `fathom register-url` once to enable them.

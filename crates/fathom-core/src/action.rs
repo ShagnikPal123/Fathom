@@ -188,6 +188,21 @@ pub enum Action {
         op: WindowOp,
     },
     ReleaseAll,
+    /// Draw a ring, arrow or label on screen (no input is sent). With no overlay running
+    /// it is a no-op that says so.
+    Annotate {
+        #[serde(default)]
+        shape: crate::Shape,
+        at: Place,
+        /// End point for arrows.
+        #[serde(default)]
+        to: Option<Place>,
+        #[serde(default)]
+        label: Option<String>,
+        /// How long it stays on screen (default 4000).
+        #[serde(default)]
+        ms: Option<u64>,
+    },
 }
 
 impl Action {
@@ -207,6 +222,9 @@ impl Action {
             Action::Click { target, .. } => target.is_some(),
             Action::Drag { from, to, .. } => {
                 matches!(from, Place::Element(_)) || matches!(to, Place::Element(_))
+            }
+            Action::Annotate { at, to, .. } => {
+                matches!(at, Place::Element(_)) || matches!(to, Some(Place::Element(_)))
             }
             _ => false,
         }
@@ -234,6 +252,7 @@ impl Action {
             Action::WindowMove { .. } => "window_move",
             Action::WindowOp { .. } => "window_op",
             Action::ReleaseAll => "release_all",
+            Action::Annotate { .. } => "annotate",
         }
     }
 }

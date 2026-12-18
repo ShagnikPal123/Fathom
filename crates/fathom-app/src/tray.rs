@@ -185,7 +185,7 @@ impl fathom_core::Approver for PromptApprover {
 
 // ---------------------------------------------------------------- windows
 
-fn register_class(name: &str, proc_: WNDPROC, bg: HBRUSH, cursor_arrow: bool) {
+pub(crate) fn register_class(name: &str, proc_: WNDPROC, bg: HBRUSH, cursor_arrow: bool) {
     let cls = w(name);
     // SAFETY: standard class registration; `cls` is NUL-terminated and copied by the system.
     unsafe {
@@ -209,7 +209,7 @@ fn register_class(name: &str, proc_: WNDPROC, bg: HBRUSH, cursor_arrow: bool) {
     }
 }
 
-fn create(ex: u32, class: &str, style: u32, x: i32, y: i32, wd: i32, ht: i32) -> HWND {
+pub(crate) fn create(ex: u32, class: &str, style: u32, x: i32, y: i32, wd: i32, ht: i32) -> HWND {
     let c = w(class);
     let t = w(class);
     // SAFETY: valid NUL-terminated strings; class registered just before.
@@ -275,7 +275,7 @@ fn resolve_approval(yes: bool) {
 }
 
 /// Work area and scale (1.0 = 96 dpi) of the monitor under `pt`, or of the window in front.
-fn work_area(at_cursor: bool) -> (RECT, f32) {
+pub(crate) fn work_area(at_cursor: bool) -> (RECT, f32) {
     // SAFETY: plain monitor queries; `mi` is a live local with its size set.
     unsafe {
         let mon = if at_cursor {
@@ -295,7 +295,7 @@ fn work_area(at_cursor: bool) -> (RECT, f32) {
 }
 
 /// Put `g` on screen at (x, y) through UpdateLayeredWindow (premultiplied alpha).
-fn present(hwnd: HWND, g: &Gfx, x: i32, y: i32, topmost: bool, activate: bool) {
+pub(crate) fn present(hwnd: HWND, g: &Gfx, x: i32, y: i32, topmost: bool, activate: bool) {
     let (wd, ht) = (g.pm.width() as i32, g.pm.height() as i32);
     let bgra = g.to_bgra();
     // SAFETY: a memory DC and a 32-bit DIB section are created, filled with exactly
@@ -1327,6 +1327,7 @@ pub fn run() -> Result<i32> {
     register_class("FathomBox", Some(wndproc), null_mut(), true);
     register_class("FathomSetup", Some(wndproc), null_mut(), true);
 
+    crate::overlay::install();
     let host = create(0, "FathomHost", WS_POPUP, 0, 0, 0, 0);
     HOST.store(host as usize, Ordering::SeqCst);
     let ex_overlay = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;

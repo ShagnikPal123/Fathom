@@ -9,7 +9,10 @@ use std::path::PathBuf;
 mod bench;
 mod doctor;
 mod gfx;
+#[cfg(windows)]
+mod overlay;
 mod runner;
+mod shapes;
 mod sound;
 mod status;
 #[cfg(windows)]
@@ -33,6 +36,9 @@ struct Cli {
     /// Only act on this display (id, as shown by `fathom monitors`).
     #[arg(long, global = true)]
     only_display: Option<String>,
+    /// Teach-me mode: point at what to click or type instead of doing it.
+    #[arg(long, global = true)]
+    teach: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -224,6 +230,26 @@ enum Cmd {
         #[command(flatten)]
         f: ActFlags,
     },
+    /// Draw a ring, arrow or label on screen. Places are "x,y", a ref or a name.
+    Annotate {
+        /// circle | arrow | label
+        shape: String,
+        at: String,
+        /// End point (arrows).
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        label: Option<String>,
+        /// How long it stays on screen.
+        #[arg(long, default_value_t = 4000)]
+        ms: u64,
+        #[arg(long)]
+        window: Option<String>,
+        #[command(flatten)]
+        f: ActFlags,
+    },
+    /// Make `fathom://` links work (current user): `fathom://do?task=open%20notes`.
+    RegisterUrl,
     /// Press and keep holding a key ("shift") or mouse button ("mouse:left").
     Hold {
         key: String,
@@ -510,6 +536,7 @@ fn forwardable(c: &Cmd) -> bool {
             | Cmd::Type { .. }
             | Cmd::Click { .. }
             | Cmd::Drag { .. }
+            | Cmd::Annotate { .. }
             | Cmd::Hold { .. }
             | Cmd::Unhold { .. }
             | Cmd::Paste { .. }
@@ -530,11 +557,84 @@ pub fn run_argv(argv: &[String]) -> Result<i32> {
     dispatch(cli, platform())
 }
 
+/// `fathom.exe fathom://do?task=...` (what the URL handler runs) becomes `fathom do ...`.
+fn args_with_urls() -> Vec<String> {
+    let mut a: Vec<String> = std::env::args().collect();
+    if a.get(1)
+        .is_some_and(|u| u.to_lowercase().starts_with("fathom://"))
+    {
+        match fathom_core::url_to_argv(&a[1]) {
+            Ok(v) => {
+                a.truncate(1);
+                a.extend(v);
+            }
+            Err(e) => {
+                eprintln!("fathom: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
+    a
+}
+
+/// Point the `fathom://` scheme at this executable (HKCU, no admin needed).
+fn register_url() -> Result<i32> {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe()?;
+        let cmd = format!("\"{}\" \"%1\"", exe.display());
+        let steps: [Vec<&str>; 3] = [
+            vec![
+                "add",
+                r"HKCU\Software\Classes\fathom",
+                "/ve",
+                "/d",
+                "URL:Fathom",
+                "/f",
+            ],
+            vec![
+                "add",
+                r"HKCU\Software\Classes\fathom",
+                "/v",
+                "URL Protocol",
+                "/d",
+                "",
+                "/f",
+            ],
+            vec![
+                "add",
+                r"HKCU\Software\Classes\fathom\shell\open\command",
+                "/ve",
+                "/d",
+                &cmd,
+                "/f",
+            ],
+        ];
+        for s in steps {
+            let out = std::process::Command::new("reg").args(&s).output()?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "reg {} failed: {}",
+                    s.join(" "),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+        println!("fathom:// links now open {}", exe.display());
+        Ok(0)
+    }
+    #[cfg(not(windows))]
+    {
+        anyhow::bail!("fathom:// registration is only built for Windows")
+    }
+}
+
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let args = args_with_urls();
+    let cli = Cli::parse_from(&args);
     #[cfg(windows)]
     if !cli.local && forwardable(&cli.cmd) {
-        let argv: Vec<String> = std::env::args().skip(1).collect();
+        let argv: Vec<String> = args.iter().skip(1).cloned().collect();
         if let Some(code) = tray::forward(&argv) {
             eprintln!("(ran in the tray app; details are in the action log)");
             if code != 0 {
@@ -551,6 +651,7 @@ fn main() -> Result<()> {
 }
 
 fn dispatch(cli: Cli, p: impl Platform + PlatformExt) -> Result<i32> {
+    fathom_core::set_teach(cli.teach);
     fathom_core::set_scope(fathom_core::Scope {
         app: cli.only_app.clone(),
         display: cli.only_display.clone(),
@@ -842,6 +943,36 @@ fn dispatch(cli: Cli, p: impl Platform + PlatformExt) -> Result<i32> {
             }],
             &f,
         )?,
+        Cmd::Annotate {
+            shape,
+            at,
+            to,
+            label,
+            ms,
+            window,
+            f,
+        } => {
+            let shape = match shape.to_lowercase().as_str() {
+                "circle" | "ring" => fathom_core::Shape::Circle,
+                "arrow" => fathom_core::Shape::Arrow,
+                "label" | "text" => fathom_core::Shape::Label,
+                o => anyhow::bail!("unknown shape '{o}' (circle | arrow | label)"),
+            };
+            run_actions(
+                &p,
+                window,
+                None,
+                vec![Action::Annotate {
+                    shape,
+                    at: place(&at),
+                    to: to.as_deref().map(place),
+                    label,
+                    ms: Some(ms),
+                }],
+                &f,
+            )?
+        }
+        Cmd::RegisterUrl => register_url()?,
         Cmd::Hold { key, f } => run_actions(&p, None, None, vec![Action::Hold { key }], &f)?,
         Cmd::Unhold { key, f } => run_actions(&p, None, None, vec![Action::Release { key }], &f)?,
         Cmd::Paste {
