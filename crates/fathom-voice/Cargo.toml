@@ -1,0 +1,40 @@
+[package]
+name = "fathom-voice"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Fathom voice input: push-to-talk, hands-free wake phrase, streaming speech-to-text, calibration"
+
+[features]
+default = []
+# Live microphone capture through WASAPI (Windows), CoreAudio (macOS), ALSA (Linux).
+mic = ["dep:cpal"]
+# Local speech-to-text through whisper.cpp. Needs cmake + a C++ toolchain at build time.
+whisper = ["dep:whisper-rs"]
+# whisper.cpp with CUDA (needs the CUDA toolkit).
+whisper-cuda = ["whisper", "whisper-rs/cuda"]
+# Optional spoken replies through the OS text-to-speech engine.
+tts = ["dep:tts"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+cpal = { version = "0.18.2", optional = true }
+whisper-rs = { version = "0.16.0", optional = true }
+tts = { version = "0.26.3", optional = true }
+
+[dev-dependencies]
+hound = "3.5.1"
+
+[[example]]
+name = "probe"
+required-features = ["mic"]
+
+[[example]]
+name = "listen"
+required-features = ["mic", "whisper"]
+
+[[example]]
+name = "bench_stt"
+required-features = ["whisper"]
