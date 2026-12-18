@@ -246,17 +246,18 @@ impl<S: Stt> Pipeline<S> {
         self.clock_ms += u64::from(FRAME_MS);
 
         self.level_tick += 1;
-        if self.level_tick % 5 == 0 {
+        if self.level_tick.is_multiple_of(5) {
             out.push(VoiceEvent::Level {
                 db: to_db(rms(&frame)),
                 floor_db: self.vad.floor_db(),
             });
         }
-        if let Some(t) = self.window_until_ms {
-            if self.clock_ms >= t && !self.in_utt {
-                self.window_until_ms = None;
-                out.push(VoiceEvent::Listening(false));
-            }
+        if let Some(t) = self.window_until_ms
+            && self.clock_ms >= t
+            && !self.in_utt
+        {
+            self.window_until_ms = None;
+            out.push(VoiceEvent::Listening(false));
         }
 
         if self.ptt {

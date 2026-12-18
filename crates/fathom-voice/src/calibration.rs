@@ -1,8 +1,12 @@
 //! First-run voice calibration. The setup screen drives it in two passes:
-//! 1) "stay quiet" for ~2 s to measure the room, 2) "say a sentence at your normal
-//! volume, sitting where you normally sit" for ~3 s. From the two levels it
-//! derives input gain and VAD thresholds, so soft talkers, loud talkers and
-//! far-away mics each get a working setup without touching a slider.
+//!
+//! 1. "stay quiet" for ~2 s to measure the room.
+//! 2. "say a sentence at your normal volume, sitting where you normally sit"
+//!    for ~3 s.
+//!
+//! From the two levels it derives input gain and VAD thresholds, so soft
+//! talkers, loud talkers and far-away mics each get a working setup without
+//! touching a slider.
 
 use crate::audio::{from_db, peak, rms, to_db};
 use crate::vad::VadConfig;

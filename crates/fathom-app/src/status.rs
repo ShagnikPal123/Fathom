@@ -56,6 +56,7 @@ pub fn is_running() -> bool {
 }
 
 /// Short text for a step, shown on the pill while working.
+#[allow(dead_code)] // reserved for the agent loop to report steps
 pub fn step(text: &str) {
     if is_running() {
         let (p, _) = get();

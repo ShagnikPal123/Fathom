@@ -62,7 +62,7 @@ pub fn concat(parts: &[Vec<f32>]) -> Vec<f32> {
 /// Push audio through the pipeline in 20 ms frames; returns (frame index, event).
 pub fn run<S: Stt>(p: &mut Pipeline<S>, audio: &[f32], ctx: FrameCtx) -> Vec<(usize, VoiceEvent)> {
     let mut out = Vec::new();
-    for (i, f) in audio.chunks_exact(FRAME_LEN).enumerate() {
+    for (i, f) in audio.as_chunks::<FRAME_LEN>().0.iter().enumerate() {
         for e in p.feed(f, ctx) {
             out.push((i, e));
         }

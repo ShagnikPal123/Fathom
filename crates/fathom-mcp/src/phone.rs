@@ -149,10 +149,9 @@ impl Phone {
         if let Some(v) = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
+            && let Some(t) = v.strip_prefix("Bearer ")
         {
-            if let Some(t) = v.strip_prefix("Bearer ") {
-                presented.push(t.trim().to_string());
-            }
+            presented.push(t.trim().to_string());
         }
         if let Some(c) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
             for part in c.split(';') {
