@@ -23,29 +23,29 @@ Test PC for all results: Windows 11, 2 monitors (2560x1440 at 125% primary, 1920
 | 13 | Verify the action worked | M3 | WORKS | Outline digest before/after each action sets `changed`, shown per step. Weakness seen live: small models repeat an action that already worked, so the repeat guard ends the run instead of a clean "done". |
 | 14 | Continue or edit an interrupted task | M3 | PARTLY | State saved before/after each action; `fathom continue` resumed a saved task from step 6. A mid-action kill was not reproduced live (the run finished before the kill); that path is covered by a unit test only. |
 | 15 | Learns habits (local memory of phrases, apps, screens, corrections) | M3 | WORKS | After 3 uses a phrase becomes an instant habit (checked live). `memory show / forget / export / teach` work. Typed text and screen content are never stored. |
-| 16 | Global hotkey | M4 | NOT YET | |
-| 17 | Tray icon click opens it | M4 | NOT YET | |
-| 18 | Floating status pill (click-through, excluded from capture) | M4 | NOT YET | |
-| 19 | On-screen Stop button | M4 | NOT YET | |
-| 20 | Global kill hotkey (default Ctrl+Alt+Esc) plus Esc twice | M4 | NOT YET | |
+| 16 | Global hotkey | M4 | TESTED | Ctrl+Alt+F opens the ask box on the PC (Ctrl+Alt+Space is taken by another app there, so it falls back). |
+| 17 | Tray icon click opens it | M4 | BUILT | Tray icon and menu exist; click-to-open not checked by hand. |
+| 18 | Floating status pill (click-through, excluded from capture) | M4 | TESTED | Pill shows Working/Done/Stopped/Approval on the PC; the pixel-compare check that it is absent from `fathom observe` screenshots was not done. |
+| 19 | On-screen Stop button | M4 | TESTED | Stop button ended a running task on the PC. |
+| 20 | Global kill hotkey (default Ctrl+Alt+Esc) plus Esc twice | M4 | TESTED | Ctrl+Alt+Esc and Esc twice stopped a task on the PC. |
 | 21 | User input takes priority (abort fallback input the instant the user moves the mouse or types) | M4 | BUILT | Simulated input waits for 1.5 s without physical input, then runs; low-level hooks stop it and release held keys the instant real input arrives. Seen live: a click sequence ended with `aborted: physical input detected; simulated input stopped and released` when the PC's user moved the mouse, and the cursor was left where the user put it. The global Esc/hotkey part comes in M4. |
-| 22 | Always pause for review before send, delete, buy, install, credentials | M4 | BUILT | Basic gate only: a risky word in the element name (send, delete, remove, buy, pay, order, install, submit...) is refused with `approval required` (exit code 2) unless `--yes`. Tested: Delete and Send message buttons refused (nothing reached the app), and clicked once with `--yes`. Password fields are always refused for typing. Full permission prompts come in M4. |
-| 23 | On-screen annotations (circle, arrow, label) and teach-me mode | M4 | NOT YET | |
-| 24 | Drawn agent cursor | M4 | NOT YET | |
-| 25 | Limit to one app or one display | M4 | NOT YET | |
-| 26 | First-run setup window plus `fathom doctor` | M4 | NOT YET | |
-| 27 | JSONL action log | M4 | NOT YET | |
-| 28 | MCP server, Claude skill file, `fathom://` URL | M5 | NOT YET | |
-| 29 | Voice input (local Whisper) | M6 | NOT YET | |
-| 30 | Wake phrase ("Hey Fathom") plus push-to-talk | M6 | NOT YET | |
-| 31 | Start acting while the user is still speaking | M6 | NOT YET | |
-| 32 | Barge-in | M6 | NOT YET | |
-| 33 | Spoken replies (local Windows speech synthesis) | M6 | NOT YET | |
-| 34 | Switch between voice and typing in one session | M6 | NOT YET | |
-| 35 | Mic calibration | M6 | NOT YET | |
-| 36 | Mac | M7 | NOT YET | |
-| 37 | Steer it from your phone | M5 | NOT YET | Off by default. Fathom serves a small authenticated local web page plus the MCP HTTP endpoint on the LAN. A phone browser pairs with a one-time code (a QR in the setup window later), can send a task, see status, and press Stop or kill. Outside the home network it works through a tunnel the user already owns (Tailscale or Cloudflare Tunnel); Fathom hosts no service. It must use TLS or a pairing token that never travels in a URL, and stay disabled until the user turns it on. |
-| 38 | Subtle sound effects | M4 | NOT YET | Smooth, quiet, pleasant sounds, nothing harsh. Cues: start listening, understood/started, task finished, needs your approval, stopped/killed, error. Made in-house (synthesized soft tones with gentle attack and release, short, no sample libraries) by a small script or at build time and embedded in the binary; recorded as original in `docs/REFERENCES.md`. Playback through a Rust audio crate verified against crates.io (rodio or cpal: current version and license checked first). Setup window: master volume, per-cue on/off, global off switch, default volume low. An optional soft ambient tone while Fathom works is opt-in and off by default. Sounds must not be picked up as the user's voice (mic gating or ignoring Fathom's own output in voice mode, M6). |
+| 22 | Always pause for review before send, delete, buy, install, credentials | M4 | BUILT | Approval prompt (Allow/Deny) on the pill; Deny was tested on the PC, Allow was not. |
+| 23 | On-screen annotations (circle, arrow, label) and teach-me mode | M4 | BUILT | `fathom annotate circle|arrow|label`, the `annotate` action (also through MCP `fathom_act`) and `--teach` (points at the element instead of clicking). Drawing is unit-tested and previewed as PNG on Linux; the click-through window code compiles for Windows but has not been run on the PC yet. |
+| 24 | Drawn agent cursor | M4 | BUILT | The drawn cursor glides to every element Fathom works on (no real pointer movement). Same status as 23: compiles for Windows, not yet seen on the PC. |
+| 25 | Limit to one app or one display | M4 | BUILT | `--only-app` / `--only-display` refuse with `out_of_scope`; not re-tested after M4. |
+| 26 | First-run setup window plus `fathom doctor` | M4 | BUILT | `fathom doctor` ran on the PC; setup window exists and is being fixed by the PC thread. |
+| 27 | JSONL action log | M4 | TESTED | JSONL log (`task`, `act`, `finish`, `approval` lines) written on the PC and readable from the tray menu. |
+| 28 | MCP server, Claude skill file, `fathom://` URL | M5 | BUILT | MCP server (stdio and HTTP) covered by protocol tests in CI, skill file in `crates/fathom-mcp/skill`. `fathom://do?task=...` links parse (unit-tested); `fathom register-url` writes the HKCU registry keys and has not been run on the PC yet. |
+| 29 | Voice input (local Whisper) | M6 | BUILT | Local Whisper pipeline in `fathom-voice`; real microphone not yet verified end to end. |
+| 30 | Wake phrase ("Hey Fathom") plus push-to-talk | M6 | BUILT | Wake phrase and push-to-talk code exist; not verified with a real voice. |
+| 31 | Start acting while the user is still speaking | M6 | BUILT | Streaming partial transcripts feed the agent; owned by the PC thread, not verified with a real voice. |
+| 32 | Barge-in | M6 | BUILT | Barge-in code exists; not verified with a real voice. |
+| 33 | Spoken replies (local Windows speech synthesis) | M6 | BUILT | Windows speech synthesis wired; not verified by ear. |
+| 34 | Switch between voice and typing in one session | M6 | BUILT | Voice and typing share one session; not verified live. |
+| 35 | Mic calibration | M6 | BUILT | Calibration code exists; not run with a real mic. |
+| 36 | Mac | M7 | BUILT | Mac backend compiles in CI-less review only; never run on a real Mac. |
+| 37 | Steer it from your phone | M5 | BUILT | Off by default. Fathom serves a small authenticated local web page plus the MCP HTTP endpoint on the LAN. A phone browser pairs with a one-time code (a QR in the setup window later), can send a task, see status, and press Stop or kill. Outside the home network it works through a tunnel the user already owns (Tailscale or Cloudflare Tunnel); Fathom hosts no service. It must use TLS or a pairing token that never travels in a URL, and stay disabled until the user turns it on. Phone page and pairing are covered by tests in `fathom-mcp/tests/phone.rs`; not tried from a real phone. |
+| 38 | Subtle sound effects | M4 | BUILT | Smooth, quiet, pleasant sounds, nothing harsh. Cues: start listening, understood/started, task finished, needs your approval, stopped/killed, error. Made in-house (synthesized soft tones with gentle attack and release, short, no sample libraries) by a small script or at build time and embedded in the binary; recorded as original in `docs/REFERENCES.md`. Playback through a Rust audio crate verified against crates.io (rodio or cpal: current version and license checked first). Setup window: master volume, per-cue on/off, global off switch, default volume low. An optional soft ambient tone while Fathom works is opt-in and off by default. Sounds must not be picked up as the user's voice (mic gating or ignoring Fathom's own output in voice mode, M6). Synthesized cues exist; nobody has listened to them yet. |
 
 ## Known limits found while testing M2
 

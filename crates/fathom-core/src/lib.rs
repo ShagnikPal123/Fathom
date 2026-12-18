@@ -10,6 +10,7 @@ mod memory;
 mod model;
 mod monitor;
 mod outline;
+mod overlay;
 mod paths;
 mod phrase;
 mod platform;
@@ -19,6 +20,7 @@ mod safety;
 mod tree;
 mod trim;
 mod types;
+mod url;
 
 pub use action::*;
 pub use actlog::{iso as iso_time, log as action_log, log_dir};
@@ -33,6 +35,10 @@ pub use memory::{ACCEPT_AFTER, Correction, Habit, Memory, storable};
 pub use model::*;
 pub use monitor::{RelativePosition, relative_position, resolve_monitor, snap_bounds};
 pub use outline::{format_monitors, format_outline, format_windows};
+pub use overlay::{
+    Annotation, DEFAULT_MS, Shape, annotate, cursor_to, has_overlay, is_teach, set_agent_cursor,
+    set_overlay_sink, set_teach, teach_text,
+};
 pub use paths::home_dir;
 pub use phrase::{
     CURRENT_MONITOR, Parsed, THIS, builtin_alias, parse as parse_phrase, strip_polite,
@@ -46,3 +52,4 @@ pub use safety::{
 pub use tree::{WalkState, find_by_name, find_ref};
 pub use trim::Trimmer;
 pub use types::*;
+pub use url::url_to_argv;

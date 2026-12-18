@@ -162,6 +162,17 @@ impl Gfx {
         }
     }
 
+    pub fn fill_path(&mut self, p: &Path, c: Color) {
+        self.pm
+            .fill_path(p, &Self::solid(c), FillRule::Winding, self.tf(), None);
+    }
+
+    pub fn stroke_circle(&mut self, cx: f32, cy: f32, rad: f32, width: f32, c: Color) {
+        if let Some(p) = PathBuilder::from_circle(cx, cy, rad) {
+            self.stroke_path(&p, width, c);
+        }
+    }
+
     pub fn stroke_path(&mut self, p: &Path, width: f32, c: Color) {
         let st = Stroke {
             width,
