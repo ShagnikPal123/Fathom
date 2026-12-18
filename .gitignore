@@ -1,1 +1,4 @@
-target/
+﻿/target
+*.gguf
+*.png
+!docs/**/*.png
