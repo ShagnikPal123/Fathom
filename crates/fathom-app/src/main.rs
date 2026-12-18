@@ -7,6 +7,8 @@ use fathom_core::{
 use std::path::PathBuf;
 
 mod bench;
+#[cfg_attr(not(feature = "voice"), allow(dead_code))]
+mod dictate;
 mod doctor;
 mod gfx;
 #[cfg(windows)]
