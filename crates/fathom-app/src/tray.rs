@@ -1019,6 +1019,11 @@ pub fn run() -> Result<i32> {
     status::attach(host as usize);
     add_tray_icon(host);
     spawn_esc_watch();
+    crate::voice::start(crate::voice::Hooks {
+        submit: Box::new(|t| submit(vec!["do".into(), t], None)),
+        kill: Box::new(kill_now),
+        running: Box::new(status::is_running),
+    });
     fathom_core::action_log(
         "tray",
         serde_json::json!({"started": true, "open_hotkey": hk_box.text, "kill_hotkey": hk_kill.text, "port": port}),

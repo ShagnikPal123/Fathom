@@ -78,12 +78,20 @@ impl BrainConfig {
     }
 
     pub fn local(&self) -> Result<LocalConfig, String> {
-        let server = self.s(&["local", "server"], "FATHOM_LLAMA_SERVER").ok_or(
-            "no llama-server configured: set FATHOM_LLAMA_SERVER or local.server in config.json",
-        )?;
-        let model = self.s(&["local", "model"], "FATHOM_MODEL_PATH").ok_or(
-            "no model file configured: set FATHOM_MODEL_PATH or local.model in config.json",
-        )?;
+        let server = self
+            .s(&["local", "server"], "FATHOM_LLAMA_SERVER")
+            .or_else(|| discover_server().map(|p| p.to_string_lossy().into_owned()))
+            .ok_or(
+                "no llama-server found: set FATHOM_LLAMA_SERVER or local.server in config.json, \
+                 or put llama-server.exe in the Fathom data folder's `llama` folder",
+            )?;
+        let model = self
+            .s(&["local", "model"], "FATHOM_MODEL_PATH")
+            .or_else(|| discover_model().map(|p| p.to_string_lossy().into_owned()))
+            .ok_or(
+                "no model file found: set FATHOM_MODEL_PATH or local.model in config.json, \
+                 or put a .gguf in the Fathom data folder's `models` folder",
+            )?;
         let model_path = PathBuf::from(model);
         let label = format!(
             "local:{}",
@@ -103,6 +111,71 @@ impl BrainConfig {
             label,
         })
     }
+}
+
+/// Folders searched, in order, when nothing is configured: the Fathom data folder, then
+/// the benchmark folder this project was developed with (`~/fathom-bench`).
+fn search_roots() -> Vec<PathBuf> {
+    let mut v = vec![home_dir()];
+    if let Some(u) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        v.push(PathBuf::from(u).join("fathom-bench"));
+    }
+    v
+}
+
+/// A llama-server binary (CUDA build preferred, then any) in a known place.
+fn discover_server() -> Option<PathBuf> {
+    let exe = if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+    for root in search_roots() {
+        for sub in ["llama", "cuda", "vulkan", "."] {
+            let p = root.join(sub).join(exe);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// A .gguf in a known `models` folder; the 4B Qwen3.5 the benchmark settled on wins,
+/// then any other Qwen, then the smallest file.
+fn discover_model() -> Option<PathBuf> {
+    let mut found: Vec<(PathBuf, u64)> = Vec::new();
+    for root in search_roots() {
+        if let Ok(rd) = std::fs::read_dir(root.join("models")) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
+                    && let Ok(m) = e.metadata()
+                {
+                    found.push((p, m.len()));
+                }
+            }
+        }
+    }
+    let rank = |p: &PathBuf| {
+        let n = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if n.contains("uncensored") || n.contains("mmproj") {
+            3
+        } else if n.contains("qwen3.5-4b") {
+            0
+        } else if n.contains("qwen") {
+            1
+        } else {
+            2
+        }
+    };
+    found.sort_by_key(|(p, len)| (rank(p), *len));
+    found.into_iter().next().map(|(p, _)| p)
 }
 
 /// Build the requested backend. `model_override` replaces the default model name where the

@@ -13,6 +13,8 @@ mod sound;
 mod status;
 #[cfg(windows)]
 mod tray;
+#[cfg(windows)]
+mod voice;
 
 #[derive(Parser)]
 #[command(

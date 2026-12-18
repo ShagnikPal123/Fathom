@@ -699,6 +699,7 @@ dependencies = [
  "fathom-brain",
  "fathom-core",
  "fathom-platform-win",
+ "fathom-voice",
  "serde_json",
  "windows-sys 0.101.0",
 ]

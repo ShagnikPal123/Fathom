@@ -434,7 +434,9 @@ pub fn parse(input: &str) -> Option<Parsed> {
         let t = clean_target(t);
         // "open notepad and type hello" is two steps: leave it to the model loop.
         let tl = format!(" {} ", t.to_lowercase());
-        let compound = [" and ", " then ", " & ", ", "].iter().any(|c| tl.contains(c));
+        let compound = [" and ", " then ", " & ", ", "]
+            .iter()
+            .any(|c| tl.contains(c));
         if !t.is_empty() && !compound {
             let name = builtin_alias(&t).map(str::to_string).unwrap_or(t);
             return Some(Parsed {
