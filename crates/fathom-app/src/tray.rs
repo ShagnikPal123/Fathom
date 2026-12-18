@@ -664,7 +664,7 @@ fn tray_icon() -> HICON {
             } else if wave < 1.4 && (6..26).contains(&x) {
                 0xFFEDEFF3
             } else {
-                0xFF1C1815u32.rotate_left(0) | 0
+                0xFF1C1815u32
             };
         }
     }
@@ -980,7 +980,8 @@ pub fn run() -> Result<i32> {
         let f = font();
         SendMessageW(edit, WM_SETFONT, f as usize, 1);
         EDIT.store(edit as usize, Ordering::SeqCst);
-        let orig = SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as usize as isize);
+        let proc_fn: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = edit_proc;
+        let orig = SetWindowLongPtrW(edit, GWLP_WNDPROC, proc_fn as usize as isize);
         EDIT_PROC.store(orig, Ordering::SeqCst);
 
         if RegisterHotKey(host, HK_BOX, hk_box.mods, hk_box.vk) == 0 {
