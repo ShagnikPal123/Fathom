@@ -20,6 +20,7 @@ pub struct Hooks {
 
 #[cfg(feature = "voice")]
 pub fn start(h: Hooks) {
+    use crate::status::{self, Phase};
     use fathom_voice::{
         AgentState, Mode, PipelineConfig, SelfSoundGate, VoiceEvent,
         capture::MicCapture,
@@ -103,6 +104,23 @@ pub fn start(h: Hooks) {
                         if !text.is_empty() {
                             log(serde_json::json!({"command_chars": text.chars().count()}));
                             (h.submit)(text);
+                        }
+                    }
+                    // Show the listening state on the pill while idle, then clear it.
+                    Ok(VoiceEvent::WakeHeard | VoiceEvent::Listening(true)) if !running => {
+                        status::set(Phase::Listening, "Listening…");
+                    }
+                    Ok(VoiceEvent::Partial { text, .. }) if !running => {
+                        let t = text.trim();
+                        status::set(
+                            Phase::Listening,
+                            if t.is_empty() { "Listening…" } else { t },
+                        );
+                    }
+                    Ok(VoiceEvent::Listening(false) | VoiceEvent::Discarded)
+                    | Ok(VoiceEvent::Ignored { .. }) => {
+                        if status::get().0 == Phase::Listening {
+                            status::set(Phase::Idle, "");
                         }
                     }
                     Ok(VoiceEvent::Stop) => (h.kill)("voice stop"),
