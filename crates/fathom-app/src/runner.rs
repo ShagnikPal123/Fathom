@@ -206,6 +206,13 @@ pub fn do_request(p: &dyn Platform, o: DoOpts) -> Result<i32> {
         let mut learned_alias: Option<(String, String)> = None;
         let mut shown_note = String::new();
         let mut exec = action.clone();
+        // Notepad's new tab is Ctrl+N (Ctrl+T is for browsers and Explorer).
+        if rule == "tab.new"
+            && let Action::Key { chord, .. } = &mut exec
+            && foreground_title().ends_with("Notepad")
+        {
+            *chord = "ctrl+n".into();
+        }
         let interactive_model: Option<Box<dyn Model>> = None;
         let mut model_for_apps: Option<Box<dyn Model>> = interactive_model;
 
@@ -653,4 +660,19 @@ pub fn apps_cmd(p: &dyn Platform, refresh: bool, find: Option<String>, json: boo
         }
     }
     Ok(0)
+}
+
+/// Title of the window in front (empty off Windows or when nothing has focus).
+#[cfg(windows)]
+fn foreground_title() -> String {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    let mut buf = [0u16; 256];
+    // SAFETY: the buffer length passed matches its size; a null window handle just yields 0.
+    let n = unsafe { GetWindowTextW(GetForegroundWindow(), buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+#[cfg(not(windows))]
+fn foreground_title() -> String {
+    String::new()
 }

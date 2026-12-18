@@ -47,6 +47,8 @@ const ID_SOUNDS: usize = 103;
 const ID_LOG: usize = 104;
 const ID_QUIT: usize = 105;
 const HK_BOX: i32 = 1;
+const HK_PTT: i32 = 3;
+const TIMER_SETUP: usize = 4;
 const HK_KILL: i32 = 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_HIDE: usize = 1;
@@ -759,19 +761,55 @@ fn show_setup() {
         Some("claude") => Brain::Claude,
         _ => Brain::Local,
     };
+    let mics = crate::voice::devices();
+    let mic_sel = crate::voice::selected_mic()
+        .and_then(|m| mics.iter().position(|d| *d == m))
+        .map_or(0, |i| i + 1);
     *SETUP_ST.lock().unwrap() = Some(SetupState {
         page: 0,
         brain,
         claude_key: key_found,
         open_key: hotkey_text(HK_BOX),
         kill_key: hotkey_text(HK_KILL),
+        talk_key: hotkey_text(HK_PTT),
+        mics,
+        mic_sel,
+        level: 0.0,
+        wake: crate::voice::wake_enabled(),
+        test_msg: String::new(),
+        test_running: false,
+        voice_ok: crate::voice::available(),
     });
     render_setup(true);
     // SAFETY: bringing our own window forward.
     unsafe { SetForegroundWindow(hw(&SETUPW)) };
 }
 
+/// Record that the first-run setup has been shown (it never opens by itself again).
+fn mark_setup_done() {
+    let mut cfg = read_config();
+    cfg["setup"] = serde_json::json!({"done": true});
+    let _ = std::fs::create_dir_all(fathom_core::home_dir());
+    if let Ok(t) = serde_json::to_string_pretty(&cfg) {
+        let _ = std::fs::write(fathom_core::home_dir().join("config.json"), t);
+    }
+}
+
+/// The voice page is visible: run the live level meter and refresh the card while it is.
+fn voice_page_enter() {
+    crate::voice::meter_start();
+    // SAFETY: a timer on our own host window, killed when the page is left.
+    unsafe { SetTimer(hw(&HOST), TIMER_SETUP, 100, None) };
+}
+
+fn voice_page_leave() {
+    crate::voice::meter_stop();
+    // SAFETY: killing our own timer.
+    unsafe { KillTimer(hw(&HOST), TIMER_SETUP) };
+}
+
 fn finish_setup() {
+    voice_page_leave();
     let brain = SETUP_ST.lock().unwrap().as_ref().map(|s| s.brain);
     let mut cfg = read_config();
     cfg["setup"] = serde_json::json!({"done": true});
@@ -796,6 +834,7 @@ fn finish_setup() {
 
 fn setup_step(delta: i32) {
     let mut done = false;
+    let (mut entered, mut left) = (false, false);
     {
         let mut g = SETUP_ST.lock().unwrap();
         if let Some(s) = g.as_mut() {
@@ -803,12 +842,19 @@ fn setup_step(delta: i32) {
             if np < 0 {
                 return;
             }
+            left = s.page == ui::VOICE_PAGE;
             if np as usize >= ui::SETUP_PAGES {
                 done = true;
             } else {
                 s.page = np as usize;
+                entered = s.page == ui::VOICE_PAGE;
             }
         }
+    }
+    if entered {
+        voice_page_enter();
+    } else if left {
+        voice_page_leave();
     }
     if done {
         finish_setup();
@@ -825,6 +871,38 @@ fn setup_msg(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
                 Some(Btn::Next) => setup_step(1),
                 Some(Btn::Back) => setup_step(-1),
                 Some(Btn::Close) => finish_setup(),
+                Some(Btn::Mic(i)) => {
+                    let i = i as usize;
+                    let name = {
+                        let mut g = SETUP_ST.lock().unwrap();
+                        g.as_mut().and_then(|s| {
+                            s.mic_sel = i;
+                            (i > 0).then(|| s.mics.get(i - 1).cloned()).flatten()
+                        })
+                    };
+                    crate::voice::set_mic(name.as_deref());
+                    crate::voice::reload();
+                    crate::voice::meter_start(); // re-open the meter on the new mic
+                    render_setup(false);
+                }
+                Some(Btn::WakeToggle) => {
+                    let on = {
+                        let mut g = SETUP_ST.lock().unwrap();
+                        g.as_mut().map(|s| {
+                            s.wake = !s.wake;
+                            s.wake
+                        })
+                    };
+                    if let Some(on) = on {
+                        crate::voice::set_wake(on);
+                        crate::voice::reload();
+                    }
+                    render_setup(false);
+                }
+                Some(Btn::TestMic) => {
+                    crate::voice::test_start();
+                    render_setup(false);
+                }
                 Some(b @ (Btn::ChoiceLocal | Btn::ChoiceClaude)) => {
                     if let Some(s) = SETUP_ST.lock().unwrap().as_mut() {
                         s.brain = if b == Btn::ChoiceLocal {
@@ -909,6 +987,9 @@ fn menu() {
 
 static HOTKEY_TEXT: OnceLock<[String; 2]> = OnceLock::new();
 fn hotkey_text(id: i32) -> String {
+    if id == HK_PTT {
+        return crate::voice::ptt_text();
+    }
     HOTKEY_TEXT
         .get()
         .map(|t| t[(id - 1) as usize].clone())
@@ -971,6 +1052,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             match wp as i32 {
                 HK_BOX => show_box(),
                 HK_KILL => kill_now("kill hotkey"),
+                HK_PTT => crate::voice::ptt_pressed(),
                 _ => {}
             }
             return 0;
@@ -989,6 +1071,27 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         status::WM_STATUS => {
             render_pill();
+            return 0;
+        }
+        WM_TIMER if wp == TIMER_SETUP => {
+            let on_voice_page = {
+                let mut g = SETUP_ST.lock().unwrap();
+                match g.as_mut() {
+                    Some(s) if s.page == ui::VOICE_PAGE => {
+                        s.level = ((crate::voice::level_db() + 60.0) / 50.0).clamp(0.0, 1.0);
+                        s.test_msg = crate::voice::test_message();
+                        s.test_running = crate::voice::test_running();
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if on_voice_page {
+                render_setup(false);
+            } else {
+                // SAFETY: killing our own timer.
+                unsafe { KillTimer(h, TIMER_SETUP) };
+            }
             return 0;
         }
         WM_TIMER if wp == TIMER_ANIM => {
@@ -1380,6 +1483,25 @@ pub fn run() -> Result<i32> {
                 serde_json::json!({"open_hotkey_conflict": hk_box.text, "fallback": won}),
             );
         }
+        // Push-to-talk: hold to speak, release to send. Falls back to a free chord.
+        let hk_ptt = config_hotkey("talk", "ctrl+alt+v");
+        let mut ptt_won = (hk_ptt.vk, hk_ptt.text.clone());
+        if RegisterHotKey(host, HK_PTT, hk_ptt.mods, hk_ptt.vk) == 0 {
+            let mut won = None;
+            for alt in ["ctrl+alt+shift+v", "ctrl+alt+b", "ctrl+alt+shift+b"] {
+                let h = parse_hotkey(alt).unwrap();
+                if RegisterHotKey(host, HK_PTT, h.mods, h.vk) != 0 {
+                    won = Some((h.vk, alt.to_string()));
+                    break;
+                }
+            }
+            fathom_core::action_log(
+                "tray",
+                serde_json::json!({"talk_hotkey_conflict": hk_ptt.text, "fallback": won.as_ref().map(|w| &w.1)}),
+            );
+            ptt_won = won.unwrap_or((0, "none free".to_string()));
+        }
+        crate::voice::set_ptt_key(ptt_won.0, &ptt_won.1);
         if RegisterHotKey(host, HK_KILL, hk_kill.mods, hk_kill.vk) == 0 {
             eprintln!(
                 "warning: hotkey {} is taken by another program",
@@ -1389,6 +1511,9 @@ pub fn run() -> Result<i32> {
     }
     status::attach(host as usize);
     if !setup_done() {
+        // Shown once: mark it done as soon as it appears, so closing it any way at all
+        // (or a crash) never brings it back. The tray menu can reopen it.
+        mark_setup_done();
         show_setup();
     }
     add_tray_icon(host);
@@ -1416,6 +1541,7 @@ pub fn run() -> Result<i32> {
         }
         UnregisterHotKey(host, HK_BOX);
         UnregisterHotKey(host, HK_KILL);
+        UnregisterHotKey(host, HK_PTT);
     }
     let _ = std::fs::remove_file(port_file());
     Ok(0)

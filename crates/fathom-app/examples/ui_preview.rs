@@ -49,6 +49,17 @@ fn main() {
             claude_key: false,
             open_key: "ctrl+alt+f".into(),
             kill_key: "ctrl+alt+esc".into(),
+            talk_key: "ctrl+alt+v".into(),
+            mics: vec![
+                "Headset Microphone (DualSense Wireless Controller)".into(),
+                "Microphone Array (Realtek Audio)".into(),
+            ],
+            mic_sel: 0,
+            level: 0.55,
+            wake: true,
+            test_msg: String::new(),
+            test_running: false,
+            voice_ok: true,
         };
         let (g, _) = ui::setup(&st, None, s);
         save(&g, &format!("setup-{}", page + 1));
