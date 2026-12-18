@@ -5,8 +5,10 @@
 //! and tray messages; the pill and Stop button are small topmost windows excluded from screen
 //! capture, so Fathom never sees its own overlay and screenshots stay clean.
 
+use crate::gfx::Gfx;
 use crate::sound::{self, Cue};
 use crate::status::{self, Phase};
+use crate::ui::{self, Brain, Btn, SetupState};
 use anyhow::{Result, anyhow};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -14,7 +16,7 @@ use std::{
     ptr::{null, null_mut},
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering},
+        atomic::{AtomicU32, AtomicUsize, Ordering},
         mpsc,
     },
     time::Duration,
@@ -22,10 +24,14 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
     Graphics::Gdi::*,
-    System::LibraryLoader::GetModuleHandleW,
+    System::{
+        DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+        LibraryLoader::GetModuleHandleW,
+        Memory::{GlobalLock, GlobalUnlock},
+    },
     UI::{
         HiDpi::{
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
             SetProcessDpiAwarenessContext,
         },
         Input::KeyboardAndMouse::*,
@@ -42,17 +48,18 @@ const ID_LOG: usize = 104;
 const ID_QUIT: usize = 105;
 const HK_BOX: i32 = 1;
 const HK_KILL: i32 = 2;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_HIDE: usize = 1;
+const TIMER_ANIM: usize = 2;
+const TIMER_CARET: usize = 3;
+const ID_SETUP: usize = 106;
 /// Marks events Fathom injects itself (same value as the input module's marker).
 const MARKER: usize = 0x4654_484D;
 
 static HOST: AtomicUsize = AtomicUsize::new(0);
 static PILL: AtomicUsize = AtomicUsize::new(0);
-static STOPW: AtomicUsize = AtomicUsize::new(0);
+static SETUPW: AtomicUsize = AtomicUsize::new(0);
 static BOXW: AtomicUsize = AtomicUsize::new(0);
-static EDIT: AtomicUsize = AtomicUsize::new(0);
-static EDIT_PROC: AtomicIsize = AtomicIsize::new(0);
-static SCALE: AtomicU32 = AtomicU32::new(100);
 static JOBS: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
 static SOUND_ON: OnceLock<Mutex<bool>> = OnceLock::new();
 
@@ -77,9 +84,6 @@ fn w(s: &str) -> Vec<u16> {
 }
 fn hw(a: &AtomicUsize) -> HWND {
     a.load(Ordering::SeqCst) as HWND
-}
-fn px(v: i32) -> i32 {
-    v * SCALE.load(Ordering::SeqCst) as i32 / 100
 }
 
 fn cue(c: Cue) {
@@ -146,23 +150,23 @@ struct PromptApprover;
 impl fathom_core::Approver for PromptApprover {
     fn approve(&self, what: &str) -> bool {
         let (prev, text) = status::get();
-        status::set(Phase::Approval, format!("Waiting for your OK: {what}"));
         cue(Cue::Approval);
-        let body = w(&format!(
-            "Fathom wants to {what}.\n\nAllow it? Choose No to stop it. Nothing happens until you answer."
-        ));
-        let title = w("Fathom needs your OK");
-        // SAFETY: both strings are NUL-terminated and outlive the call. This thread (the
-        // worker) has no window; the box is system-modal and topmost so it cannot be missed.
-        let r = unsafe {
-            MessageBoxW(
-                null_mut(),
-                body.as_ptr(),
-                title.as_ptr(),
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND,
-            )
+        // The pill shows Allow / Deny; wait here for the click (or a kill).
+        let (tx, rx) = mpsc::channel::<bool>();
+        *APPROVAL.lock().unwrap() = Some(tx);
+        status::set(Phase::Approval, format!("Fathom wants to {what}"));
+        let yes = loop {
+            match rx.recv_timeout(Duration::from_millis(150)) {
+                Ok(v) => break v,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if fathom_core::is_killed() {
+                        break false;
+                    }
+                }
+                Err(_) => break false,
+            }
         };
-        let yes = r == IDYES;
+        *APPROVAL.lock().unwrap() = None;
         fathom_core::action_log(
             "approval",
             serde_json::json!({"what": what, "approved": yes}),
@@ -227,171 +231,228 @@ fn create(ex: u32, class: &str, style: u32, x: i32, y: i32, wd: i32, ht: i32) ->
     }
 }
 
-fn phase_color(p: Phase) -> u32 {
-    // COLORREF is 0x00BBGGRR.
-    match p {
-        Phase::Working => 0xBFD42D,   // teal
-        Phase::Listening => 0xFAB04F, // blue
-        Phase::Approval => 0x24B3F5,  // amber
-        Phase::Done => 0x7EC84A,      // green
-        Phase::Stopped => 0x6C6CF0,   // red
-        Phase::Error => 0x6C6CF0,
-        Phase::Idle => 0x999999,
-    }
+// ---------------------------------------------------------------- surfaces
+//
+// Every Fathom surface is a per-pixel-alpha layered window. `ui` draws it anti-aliased into a
+// buffer, `present` hands the buffer to Windows, and the mouse handlers hit-test the button
+// rectangles `ui` returned. No GDI regions, no system controls.
+
+struct Surf {
+    hits: ui::Hits,
+    hover: Option<Btn>,
+    scale: f32,
+    tracking: bool,
 }
 
-fn font() -> HFONT {
-    let face = w("Segoe UI");
-    // SAFETY: plain GDI font creation.
-    unsafe { CreateFontW(-px(15), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) }
-}
-
-fn text_width(hdc: HDC, s: &[u16]) -> i32 {
-    let mut sz = SIZE { cx: 0, cy: 0 };
-    // SAFETY: slice pointer and length are valid; sz is a live local.
-    unsafe { GetTextExtentPoint32W(hdc, s.as_ptr(), s.len() as i32, &mut sz) };
-    sz.cx
-}
-
-fn layout_overlays() {
-    trace("layout", 0, 0);
-    let (phase, text) = status::get();
-    let pill = hw(&PILL);
-    let stop = hw(&STOPW);
-    if phase == Phase::Idle || phase == Phase::Listening && text.is_empty() {
-        // SAFETY: hiding our own windows.
-        unsafe {
-            ShowWindow(pill, SW_HIDE);
-            ShowWindow(stop, SW_HIDE);
+impl Surf {
+    const fn new() -> Self {
+        Surf {
+            hits: Vec::new(),
+            hover: None,
+            scale: 1.0,
+            tracking: false,
         }
-        return;
     }
-    let shown: String = if text.chars().count() > 70 {
-        text.chars().take(69).collect::<String>() + "…"
-    } else {
-        text
-    };
-    let wide: Vec<u16> = shown.encode_utf16().collect();
-    // SAFETY: GDI measurement on our own window's DC; every created object is released.
+}
+
+static PILL_S: Mutex<Surf> = Mutex::new(Surf::new());
+static ASK_S: Mutex<Surf> = Mutex::new(Surf::new());
+static SETUP_S: Mutex<Surf> = Mutex::new(Surf::new());
+static APPROVAL: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
+static START: OnceLock<std::time::Instant> = OnceLock::new();
+
+fn anim_t() -> f32 {
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32()
+}
+
+fn resolve_approval(yes: bool) {
+    if let Some(tx) = APPROVAL.lock().unwrap().take() {
+        let _ = tx.send(yes);
+    }
+}
+
+/// Work area and scale (1.0 = 96 dpi) of the monitor under `pt`, or of the window in front.
+fn work_area(at_cursor: bool) -> (RECT, f32) {
+    // SAFETY: plain monitor queries; `mi` is a live local with its size set.
     unsafe {
-        let hdc = GetDC(pill);
-        let f = font();
-        let old = SelectObject(hdc, f);
-        let tw = text_width(hdc, &wide);
-        SelectObject(hdc, old);
-        DeleteObject(f);
-        ReleaseDC(pill, hdc);
-        let ht = px(40);
-        let wd = tw + px(60);
-        let sw = GetSystemMetrics(SM_CXSCREEN);
-        let running = status::is_running();
-        let stop_w = if running { px(84) } else { 0 };
-        let total = wd + if running { px(8) } else { 0 } + stop_w;
-        let x = (sw - total) / 2;
-        let y = px(18);
+        let mon = if at_cursor {
+            let mut p = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut p);
+            MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY)
+        } else {
+            MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY)
+        };
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(mon, &mut mi);
+        let (mut dx, mut dy) = (96u32, 96u32);
+        GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        (mi.rcWork, (dx.max(96) as f32) / 96.0)
+    }
+}
+
+/// Put `g` on screen at (x, y) through UpdateLayeredWindow (premultiplied alpha).
+fn present(hwnd: HWND, g: &Gfx, x: i32, y: i32, topmost: bool, activate: bool) {
+    let (wd, ht) = (g.pm.width() as i32, g.pm.height() as i32);
+    let bgra = g.to_bgra();
+    // SAFETY: a memory DC and a 32-bit DIB section are created, filled with exactly
+    // wd*ht*4 bytes, handed to UpdateLayeredWindow and released before returning.
+    unsafe {
+        let mut flags = SWP_SHOWWINDOW;
+        if !activate {
+            flags |= SWP_NOACTIVATE;
+        }
         SetWindowPos(
-            pill,
-            HWND_TOPMOST,
+            hwnd,
+            if topmost { HWND_TOPMOST } else { null_mut() },
             x,
             y,
             wd,
             ht,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            flags | if topmost { 0 } else { SWP_NOZORDER },
         );
-        SetWindowRgn(pill, CreateRoundRectRgn(0, 0, wd + 1, ht + 1, ht, ht), 1);
-        InvalidateRect(pill, null(), 1);
-        if running {
-            SetWindowPos(
-                stop,
-                HWND_TOPMOST,
-                x + wd + px(8),
-                y,
-                stop_w,
-                ht,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            SetWindowRgn(
-                stop,
-                CreateRoundRectRgn(0, 0, stop_w + 1, ht + 1, ht, ht),
-                1,
-            );
-            InvalidateRect(stop, null(), 1);
-        } else {
-            ShowWindow(stop, SW_HIDE);
-            // Result states fade away on their own.
-            SetTimer(hw(&HOST), TIMER_HIDE, 2200, None);
+        let screen = GetDC(null_mut());
+        let mem = CreateCompatibleDC(screen);
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = wd;
+        bmi.bmiHeader.biHeight = -ht;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        let mut bits: *mut core::ffi::c_void = null_mut();
+        let bmp = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if !bmp.is_null() && !bits.is_null() {
+            std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
+            let old = SelectObject(mem, bmp);
+            let dst = POINT { x, y };
+            let sz = SIZE { cx: wd, cy: ht };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            UpdateLayeredWindow(hwnd, screen, &dst, &sz, mem, &src, 0, &blend, ULW_ALPHA);
+            SelectObject(mem, old);
         }
+        if !bmp.is_null() {
+            DeleteObject(bmp);
+        }
+        DeleteDC(mem);
+        ReleaseDC(null_mut(), screen);
     }
 }
 
-fn paint_pill(hwnd: HWND, is_stop: bool) {
-    trace("paint", hwnd as usize, is_stop as u32);
-    // SAFETY: BeginPaint/EndPaint pair on our own window; GDI objects are deleted.
+fn render_pill() {
+    trace("render_pill", 0, 0);
+    let pill = hw(&PILL);
+    let (phase, text) = status::get();
+    // SAFETY: timers and visibility of our own windows.
     unsafe {
-        let mut ps: PAINTSTRUCT = std::mem::zeroed();
-        let hdc = BeginPaint(hwnd, &mut ps);
-        let mut rc = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        GetClientRect(hwnd, &mut rc);
-        let (phase, text) = status::get();
-        let bg = CreateSolidBrush(if is_stop { 0x3A3AC8 } else { 0x1C1815 });
-        FillRect(hdc, &rc, bg);
-        DeleteObject(bg);
-        SetBkMode(hdc, 1);
-        SetTextColor(hdc, 0xF3EFED);
-        let f = font();
-        let old = SelectObject(hdc, f);
-        if is_stop {
-            let t = w("■  Stop");
-            let mut r2 = rc;
-            DrawTextW(
-                hdc,
-                t.as_ptr(),
-                -1,
-                &mut r2,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
-        } else {
-            let dot = CreateSolidBrush(phase_color(phase));
-            let pen_old = SelectObject(hdc, dot);
-            let d = px(10);
-            let cy = (rc.bottom - d) / 2;
-            Ellipse(hdc, px(18), cy, px(18) + d, cy + d);
-            SelectObject(hdc, pen_old);
-            DeleteObject(dot);
-            let shown: String = if text.chars().count() > 70 {
-                text.chars().take(69).collect::<String>() + "…"
-            } else {
-                text
-            };
-            let t: Vec<u16> = shown.encode_utf16().collect();
-            let mut r2 = RECT { left: px(38), ..rc };
-            if t.is_empty() {
-                // DrawTextW reads the pointer even for length 0; an empty Vec's is dangling.
-                SelectObject(hdc, old);
-                DeleteObject(f);
-                EndPaint(hwnd, &ps);
-                return;
-            }
-            DrawTextW(
-                hdc,
-                t.as_ptr(),
-                t.len() as i32,
-                &mut r2,
-                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
+        if phase == Phase::Idle {
+            KillTimer(hw(&HOST), TIMER_ANIM);
+            ShowWindow(pill, SW_HIDE);
+            return;
         }
-        SelectObject(hdc, old);
-        DeleteObject(f);
-        EndPaint(hwnd, &ps);
+        if matches!(phase, Phase::Working | Phase::Listening) {
+            SetTimer(hw(&HOST), TIMER_ANIM, 40, None);
+        } else {
+            KillTimer(hw(&HOST), TIMER_ANIM);
+        }
+    }
+    let running = status::is_running();
+    let approval = APPROVAL.lock().unwrap().is_some();
+    let (area, s) = work_area(false);
+    let hover = PILL_S.lock().unwrap().hover;
+    let (g, hits) = ui::pill(phase, &text, running, approval, hover, anim_t(), s);
+    {
+        let mut su = PILL_S.lock().unwrap();
+        su.hits = hits;
+        su.scale = s;
+    }
+    let x = area.left + ((area.right - area.left) - g.pm.width() as i32) / 2;
+    present(pill, &g, x, area.top, true, false);
+    if !running && !approval {
+        // Result states fade away on their own.
+        // SAFETY: timer on our own host window.
+        unsafe { SetTimer(hw(&HOST), TIMER_HIDE, 2600, None) };
+    }
+}
+
+/// Shared mouse handling: updates hover, returns (clicked button, hover changed).
+fn mouse(s: &Mutex<Surf>, h: HWND, m: u32, lp: LPARAM) -> (Option<Btn>, bool) {
+    let x = (lp & 0xFFFF) as i16 as f32;
+    let y = ((lp >> 16) & 0xFFFF) as i16 as f32;
+    let mut g = s.lock().unwrap();
+    let hv = ui::hit(&g.hits, x / g.scale, y / g.scale);
+    match m {
+        WM_MOUSEMOVE => {
+            if !g.tracking {
+                g.tracking = true;
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
+                // SAFETY: asks Windows for one WM_MOUSELEAVE for our own window.
+                unsafe { TrackMouseEvent(&mut t) };
+            }
+            let changed = hv != g.hover;
+            g.hover = hv;
+            (None, changed)
+        }
+        WM_MOUSELEAVE => {
+            g.tracking = false;
+            let changed = g.hover.is_some();
+            g.hover = None;
+            (None, changed)
+        }
+        WM_LBUTTONDOWN => (hv, false),
+        _ => (None, false),
+    }
+}
+
+fn set_cursor(s: &Mutex<Surf>) -> LRESULT {
+    let hand = s.lock().unwrap().hover.is_some();
+    // SAFETY: loading and setting a stock cursor.
+    unsafe {
+        SetCursor(LoadCursorW(
+            null_mut(),
+            if hand { IDC_HAND } else { IDC_ARROW },
+        ));
+    }
+    1
+}
+
+fn pill_msg(h: HWND, m: u32, lp: LPARAM) -> Option<LRESULT> {
+    match m {
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN => {
+            let (click, changed) = mouse(&PILL_S, h, m, lp);
+            match click {
+                Some(Btn::Stop) => kill_now("stop button"),
+                Some(Btn::Allow) => resolve_approval(true),
+                Some(Btn::Deny) => resolve_approval(false),
+                _ => {}
+            }
+            if changed || click.is_some() {
+                render_pill();
+            }
+            Some(0)
+        }
+        WM_SETCURSOR => Some(set_cursor(&PILL_S)),
+        WM_MOUSEACTIVATE => Some(MA_NOACTIVATE as LRESULT),
+        _ => None,
     }
 }
 
 fn kill_now(why: &str) {
+    resolve_approval(false);
     if status::is_running() {
         fathom_core::request_kill();
         fathom_core::action_log("kill", serde_json::json!({"why": why}));
@@ -410,58 +471,71 @@ fn kill_now(why: &str) {
     }
 }
 
+// ---------------------------------------------------------------- ask bar
+
+struct Ask {
+    chars: Vec<char>,
+    caret: usize,
+    caret_on: bool,
+    high: Option<u16>,
+}
+
+static ASK_ST: Mutex<Ask> = Mutex::new(Ask {
+    chars: Vec::new(),
+    caret: 0,
+    caret_on: true,
+    high: None,
+});
+
+fn render_ask(activate: bool) {
+    let b = hw(&BOXW);
+    let (text, caret, on) = {
+        let a = ASK_ST.lock().unwrap();
+        (a.chars.iter().collect::<String>(), a.caret, a.caret_on)
+    };
+    let hover = ASK_S.lock().unwrap().hover;
+    let (area, s) = work_area(true);
+    let (g, hits) = ui::ask_bar(&text, caret, on, hover, s);
+    {
+        let mut su = ASK_S.lock().unwrap();
+        su.hits = hits;
+        su.scale = s;
+    }
+    let x = area.left + ((area.right - area.left) - g.pm.width() as i32) / 2;
+    let y = area.top + (area.bottom - area.top) / 5 - (ui::M * s) as i32;
+    present(b, &g, x, y, true, activate);
+}
+
 fn show_box() {
     let b = hw(&BOXW);
-    let e = hw(&EDIT);
     cue(Cue::Listening);
-    // SAFETY: operations on our own windows.
+    {
+        let mut a = ASK_ST.lock().unwrap();
+        a.chars.clear();
+        a.caret = 0;
+        a.caret_on = true;
+        a.high = None;
+    }
+    render_ask(true);
+    // SAFETY: operations on our own window; a hotkey press lets us take the foreground.
     unsafe {
-        let sw = GetSystemMetrics(SM_CXSCREEN);
-        let sh = GetSystemMetrics(SM_CYSCREEN);
-        let (wd, ht) = (px(560), px(52));
-        SetWindowPos(
-            b,
-            HWND_TOPMOST,
-            (sw - wd) / 2,
-            sh / 4,
-            wd,
-            ht,
-            SWP_SHOWWINDOW,
-        );
-        SetWindowRgn(
-            b,
-            CreateRoundRectRgn(0, 0, wd + 1, ht + 1, px(16), px(16)),
-            1,
-        );
-        SetWindowPos(
-            e,
-            null_mut(),
-            px(18),
-            px(13),
-            wd - px(36),
-            ht - px(24),
-            SWP_NOZORDER,
-        );
-        SetWindowTextW(e, w("").as_ptr());
-        // A hotkey press lets us take the foreground.
         SetForegroundWindow(b);
-        SetFocus(e);
+        SetFocus(b);
+        SetTimer(b, TIMER_CARET, 530, None);
     }
 }
 
 fn hide_box() {
-    // SAFETY: hiding our own window.
-    unsafe { ShowWindow(hw(&BOXW), SW_HIDE) };
+    // SAFETY: hiding our own window and stopping its timer.
+    unsafe {
+        KillTimer(hw(&BOXW), TIMER_CARET);
+        ShowWindow(hw(&BOXW), SW_HIDE);
+    }
 }
 
 fn submit_from_box() {
-    let e = hw(&EDIT);
-    let mut buf = vec![0u16; 1024];
-    // SAFETY: buffer length passed matches its size.
-    let n = unsafe { GetWindowTextW(e, buf.as_mut_ptr(), buf.len() as i32) };
-    let text = String::from_utf16_lossy(&buf[..n.max(0) as usize])
-        .trim()
-        .to_string();
+    let text: String = ASK_ST.lock().unwrap().chars.iter().collect();
+    let text = text.trim().to_string();
     hide_box();
     if text.is_empty() {
         return;
@@ -469,34 +543,335 @@ fn submit_from_box() {
     submit(vec!["do".into(), text], None);
 }
 
-fn submit(argv: Vec<String>, reply: Option<mpsc::Sender<i32>>) {
-    if let Some(tx) = JOBS.get() {
-        let _ = tx.lock().unwrap().send(Job { argv, reply });
+fn clipboard_text() -> Option<String> {
+    // SAFETY: the clipboard is opened, read as NUL-terminated UTF-16 and closed again; the
+    // global handle stays locked only while we copy from it.
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return None;
+        }
+        let mut out = None;
+        let h = GetClipboardData(13); // CF_UNICODETEXT
+        if !h.is_null() {
+            let p = GlobalLock(h) as *const u16;
+            if !p.is_null() {
+                let mut n = 0;
+                while *p.add(n) != 0 && n < 4096 {
+                    n += 1;
+                }
+                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)));
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+        out
     }
 }
 
-unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    trace("edit", h as usize, m);
-    if m == WM_KEYDOWN && wp == VK_RETURN as usize {
-        submit_from_box();
-        return 0;
+fn word_start(c: &[char], mut i: usize) -> usize {
+    while i > 0 && c[i - 1] == ' ' {
+        i -= 1;
     }
-    if m == WM_KEYDOWN && wp == VK_ESCAPE as usize {
-        hide_box();
-        return 0;
+    while i > 0 && c[i - 1] != ' ' {
+        i -= 1;
     }
-    if m == WM_CHAR && (wp == 13 || wp == 27) {
-        return 0; // no beep
+    i
+}
+
+fn word_end(c: &[char], mut i: usize) -> usize {
+    while i < c.len() && c[i] == ' ' {
+        i += 1;
     }
-    // SAFETY: forwarding to the original edit control procedure saved at subclass time.
-    unsafe {
-        CallWindowProcW(
-            std::mem::transmute::<isize, WNDPROC>(EDIT_PROC.load(Ordering::SeqCst)),
-            h,
-            m,
-            wp,
-            lp,
+    while i < c.len() && c[i] != ' ' {
+        i += 1;
+    }
+    i
+}
+
+fn ask_key(vk: u32) {
+    // SAFETY: reads the Ctrl key state.
+    let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
+    let mut a = ASK_ST.lock().unwrap();
+    a.caret_on = true;
+    let n = a.chars.len();
+    match vk as u16 {
+        VK_BACK if a.caret > 0 => {
+            let from = if ctrl {
+                word_start(&a.chars, a.caret)
+            } else {
+                a.caret - 1
+            };
+            let to = a.caret;
+            a.chars.drain(from..to);
+            a.caret = from;
+        }
+        VK_DELETE if a.caret < n => {
+            let to = if ctrl {
+                word_end(&a.chars, a.caret)
+            } else {
+                a.caret + 1
+            };
+            let from = a.caret;
+            a.chars.drain(from..to);
+        }
+        VK_LEFT if a.caret > 0 => {
+            a.caret = if ctrl {
+                word_start(&a.chars, a.caret)
+            } else {
+                a.caret - 1
+            };
+        }
+        VK_RIGHT if a.caret < n => {
+            a.caret = if ctrl {
+                word_end(&a.chars, a.caret)
+            } else {
+                a.caret + 1
+            };
+        }
+        VK_HOME => a.caret = 0,
+        VK_END => a.caret = n,
+        k if ctrl && k == b'V' as u16 => {
+            drop(a);
+            if let Some(t) = clipboard_text() {
+                let mut a = ASK_ST.lock().unwrap();
+                for ch in t.chars().filter(|c| !c.is_control()) {
+                    let at = a.caret;
+                    a.chars.insert(at, ch);
+                    a.caret += 1;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn ask_msg(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    match m {
+        WM_CHAR => {
+            let c = wp as u32;
+            {
+                let mut a = ASK_ST.lock().unwrap();
+                let ch = if (0xD800..0xDC00).contains(&c) {
+                    a.high = Some(c as u16);
+                    None
+                } else if (0xDC00..0xE000).contains(&c) {
+                    a.high
+                        .take()
+                        .and_then(|hi| char::decode_utf16([hi, c as u16]).next()?.ok())
+                } else {
+                    char::from_u32(c).filter(|ch| !ch.is_control())
+                };
+                if let Some(ch) = ch {
+                    let at = a.caret;
+                    a.chars.insert(at, ch);
+                    a.caret += 1;
+                    a.caret_on = true;
+                }
+            }
+            render_ask(false);
+            Some(0)
+        }
+        WM_KEYDOWN => {
+            match wp as u16 {
+                VK_RETURN => submit_from_box(),
+                VK_ESCAPE => hide_box(),
+                _ => {
+                    ask_key(wp as u32);
+                    render_ask(false);
+                }
+            }
+            Some(0)
+        }
+        WM_TIMER if wp == TIMER_CARET => {
+            {
+                let mut a = ASK_ST.lock().unwrap();
+                a.caret_on = !a.caret_on;
+            }
+            render_ask(false);
+            Some(0)
+        }
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN => {
+            let (click, changed) = mouse(&ASK_S, h, m, lp);
+            if click == Some(Btn::Submit) {
+                submit_from_box();
+            } else if changed {
+                render_ask(false);
+            }
+            Some(0)
+        }
+        WM_SETCURSOR => Some(set_cursor(&ASK_S)),
+        WM_MOUSEACTIVATE => Some(MA_ACTIVATE as LRESULT),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- first-run setup
+
+static SETUP_ST: Mutex<Option<SetupState>> = Mutex::new(None);
+
+fn read_config() -> serde_json::Value {
+    std::fs::read_to_string(fathom_core::home_dir().join("config.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn setup_done() -> bool {
+    read_config()["setup"]["done"].as_bool().unwrap_or(false)
+}
+
+fn render_setup(activate: bool) {
+    let sw = hw(&SETUPW);
+    let st = SETUP_ST.lock().unwrap();
+    let Some(state) = st.as_ref() else { return };
+    let hover = SETUP_S.lock().unwrap().hover;
+    let (area, s) = work_area(true);
+    let (g, hits) = ui::setup(state, hover, s);
+    drop(st);
+    {
+        let mut su = SETUP_S.lock().unwrap();
+        su.hits = hits;
+        su.scale = s;
+    }
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: reading our own window rectangle.
+    let visible = unsafe { IsWindowVisible(sw) != 0 && GetWindowRect(sw, &mut r) != 0 };
+    let (x, y) = if visible {
+        (r.left, r.top) // keep it where the user dragged it
+    } else {
+        (
+            area.left + ((area.right - area.left) - g.pm.width() as i32) / 2,
+            area.top + ((area.bottom - area.top) - g.pm.height() as i32) / 2,
         )
+    };
+    present(sw, &g, x, y, true, activate);
+}
+
+fn show_setup() {
+    let key_found = std::env::var_os("ANTHROPIC_API_KEY").is_some()
+        || read_config()["claude"]["key"].as_str().is_some();
+    let brain = match read_config()["brain"].as_str() {
+        Some("claude") => Brain::Claude,
+        _ => Brain::Local,
+    };
+    *SETUP_ST.lock().unwrap() = Some(SetupState {
+        page: 0,
+        brain,
+        claude_key: key_found,
+        open_key: hotkey_text(HK_BOX),
+        kill_key: hotkey_text(HK_KILL),
+    });
+    render_setup(true);
+    // SAFETY: bringing our own window forward.
+    unsafe { SetForegroundWindow(hw(&SETUPW)) };
+}
+
+fn finish_setup() {
+    let brain = SETUP_ST.lock().unwrap().as_ref().map(|s| s.brain);
+    let mut cfg = read_config();
+    cfg["setup"] = serde_json::json!({"done": true});
+    if let Some(b) = brain {
+        cfg["brain"] = serde_json::json!(if b == Brain::Claude {
+            "claude"
+        } else {
+            "local"
+        });
+    }
+    let _ = std::fs::create_dir_all(fathom_core::home_dir());
+    if let Ok(t) = serde_json::to_string_pretty(&cfg) {
+        let _ = std::fs::write(fathom_core::home_dir().join("config.json"), t);
+    }
+    fathom_core::action_log(
+        "setup",
+        serde_json::json!({"done": true, "brain": cfg["brain"]}),
+    );
+    // SAFETY: hiding our own window.
+    unsafe { ShowWindow(hw(&SETUPW), SW_HIDE) };
+}
+
+fn setup_step(delta: i32) {
+    let mut done = false;
+    {
+        let mut g = SETUP_ST.lock().unwrap();
+        if let Some(s) = g.as_mut() {
+            let np = s.page as i32 + delta;
+            if np < 0 {
+                return;
+            }
+            if np as usize >= ui::SETUP_PAGES {
+                done = true;
+            } else {
+                s.page = np as usize;
+            }
+        }
+    }
+    if done {
+        finish_setup();
+    } else {
+        render_setup(false);
+    }
+}
+
+fn setup_msg(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    match m {
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN => {
+            let (click, changed) = mouse(&SETUP_S, h, m, lp);
+            match click {
+                Some(Btn::Next) => setup_step(1),
+                Some(Btn::Back) => setup_step(-1),
+                Some(Btn::Close) => finish_setup(),
+                Some(b @ (Btn::ChoiceLocal | Btn::ChoiceClaude)) => {
+                    if let Some(s) = SETUP_ST.lock().unwrap().as_mut() {
+                        s.brain = if b == Btn::ChoiceLocal {
+                            Brain::Local
+                        } else {
+                            Brain::Claude
+                        };
+                    }
+                    render_setup(false);
+                }
+                _ => {
+                    if m == WM_LBUTTONDOWN {
+                        // Drag the card by its top area.
+                        let y = ((lp >> 16) & 0xFFFF) as i16 as f32;
+                        let sc = SETUP_S.lock().unwrap().scale;
+                        if y / sc < ui::M + 120.0 {
+                            // SAFETY: standard "drag a borderless window" sequence.
+                            unsafe {
+                                ReleaseCapture();
+                                SendMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                            }
+                        }
+                    } else if changed {
+                        render_setup(false);
+                    }
+                }
+            }
+            Some(0)
+        }
+        WM_KEYDOWN => {
+            match wp as u16 {
+                VK_RETURN | VK_RIGHT => setup_step(1),
+                VK_LEFT => setup_step(-1),
+                VK_ESCAPE => finish_setup(),
+                _ => {}
+            }
+            Some(0)
+        }
+        WM_SETCURSOR => Some(set_cursor(&SETUP_S)),
+        WM_MOUSEACTIVATE => Some(MA_ACTIVATE as LRESULT),
+        _ => None,
+    }
+}
+
+fn submit(argv: Vec<String>, reply: Option<mpsc::Sender<i32>>) {
+    if let Some(tx) = JOBS.get() {
+        let _ = tx.lock().unwrap().send(Job { argv, reply });
     }
 }
 
@@ -512,12 +887,14 @@ fn menu() {
         } else {
             "Sounds: off"
         });
+        let setup = w("Set up Fathom…");
         let log = w("Open action log folder");
         let quit = w("Quit Fathom");
         AppendMenuW(m, MF_STRING, ID_ASK, ask.as_ptr());
         AppendMenuW(m, MF_STRING, ID_STOP, stop.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, null());
         AppendMenuW(m, MF_STRING, ID_SOUNDS, snd.as_ptr());
+        AppendMenuW(m, MF_STRING, ID_SETUP, setup.as_ptr());
         AppendMenuW(m, MF_STRING, ID_LOG, log.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, null());
         AppendMenuW(m, MF_STRING, ID_QUIT, quit.as_ptr());
@@ -541,6 +918,7 @@ fn hotkey_text(id: i32) -> String {
 fn command(id: usize) {
     match id {
         ID_ASK => show_box(),
+        ID_SETUP => show_setup(),
         ID_STOP => kill_now("tray menu"),
         ID_SOUNDS => {
             if let Some(s) = SOUND_ON.get() {
@@ -576,6 +954,18 @@ fn command(id: usize) {
 unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let id = h as usize;
     trace("wndproc", id, m);
+    let routed = if id == PILL.load(Ordering::SeqCst) {
+        pill_msg(h, m, lp)
+    } else if id == BOXW.load(Ordering::SeqCst) {
+        ask_msg(h, m, wp, lp)
+    } else if id == SETUPW.load(Ordering::SeqCst) {
+        setup_msg(h, m, wp, lp)
+    } else {
+        None
+    };
+    if let Some(r) = routed {
+        return r;
+    }
     match m {
         WM_HOTKEY => {
             match wp as i32 {
@@ -598,7 +988,11 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             return 0;
         }
         status::WM_STATUS => {
-            layout_overlays();
+            render_pill();
+            return 0;
+        }
+        WM_TIMER if wp == TIMER_ANIM => {
+            render_pill();
             return 0;
         }
         WM_TIMER if wp == TIMER_HIDE => {
@@ -611,19 +1005,6 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             return 0;
         }
-        WM_PAINT if id == PILL.load(Ordering::SeqCst) => {
-            paint_pill(h, false);
-            return 0;
-        }
-        WM_PAINT if id == STOPW.load(Ordering::SeqCst) => {
-            paint_pill(h, true);
-            return 0;
-        }
-        WM_LBUTTONUP if id == STOPW.load(Ordering::SeqCst) => {
-            kill_now("stop button");
-            return 0;
-        }
-        WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
         0x85 | 0x14 if id != HOST.load(Ordering::SeqCst) => return if m == 0x14 { 1 } else { 0 },
         WM_KILLFOCUS | WM_ACTIVATE if id == BOXW.load(Ordering::SeqCst) => {
             if m == WM_ACTIVATE && (wp & 0xFFFF) == 0 {
@@ -822,6 +1203,30 @@ fn handle(conn: TcpStream) {
             unsafe { PostMessageW(hw(&HOST), WM_COMMAND, ID_QUIT, 0) };
             serde_json::json!({"ok": true})
         }
+        // Visual testing only (needs FATHOM_SHOW_IN_CAPTURE): put the pill in a given state.
+        Some("demo") if std::env::var_os("FATHOM_SHOW_IN_CAPTURE").is_some() => {
+            let text = v["text"].as_str().unwrap_or("").to_string();
+            fathom_core::clear_kill();
+            match v["phase"].as_str().unwrap_or("") {
+                "working" => status::set(Phase::Working, text),
+                "listening" => status::set(Phase::Listening, text),
+                "done" => status::set(Phase::Done, text),
+                "error" => status::set(Phase::Error, text),
+                // SAFETY: posting the tray's own "Ask Fathom" menu command to its host window.
+                "ask" => unsafe {
+                    PostMessageW(hw(&HOST), WM_COMMAND, ID_ASK, 0);
+                },
+                "approval" => {
+                    std::thread::spawn(move || {
+                        use fathom_core::Approver;
+                        let yes = PromptApprover.approve(&text);
+                        fathom_core::action_log("demo_approval", serde_json::json!({"yes": yes}));
+                    });
+                }
+                _ => status::set(Phase::Idle, ""),
+            }
+            serde_json::json!({"ok": true})
+        }
         Some("status") => {
             let (p, t) = status::get();
             serde_json::json!({"phase": format!("{p:?}"), "text": t, "running": status::is_running()})
@@ -895,8 +1300,6 @@ pub fn run() -> Result<i32> {
     }));
     // SAFETY: process-wide DPI mode set once at startup, before any window exists.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let dpi = unsafe { GetDpiForSystem() };
-    SCALE.store(dpi * 100 / 96, Ordering::SeqCst);
 
     let _ = SOUND_ON.set(Mutex::new(sound::load_settings().master));
     let hk_box = config_hotkey("open", "ctrl+alt+f");
@@ -921,69 +1324,36 @@ pub fn run() -> Result<i32> {
 
     register_class("FathomHost", Some(wndproc), null_mut(), false);
     register_class("FathomPill", Some(wndproc), null_mut(), false);
-    register_class("FathomStop", Some(wndproc), null_mut(), true);
     register_class("FathomBox", Some(wndproc), null_mut(), true);
+    register_class("FathomSetup", Some(wndproc), null_mut(), true);
 
     let host = create(0, "FathomHost", WS_POPUP, 0, 0, 0, 0);
     HOST.store(host as usize, Ordering::SeqCst);
     let ex_overlay = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-    let pill = create(
-        ex_overlay | WS_EX_TRANSPARENT,
-        "FathomPill",
-        WS_POPUP,
-        0,
-        0,
-        10,
-        10,
-    );
-    let stop = create(ex_overlay, "FathomStop", WS_POPUP, 0, 0, 10, 10);
-    let boxw = create(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-        "FathomBox",
-        WS_POPUP,
-        0,
-        0,
-        10,
-        10,
-    );
+    let pill = create(ex_overlay, "FathomPill", WS_POPUP, 0, 0, 10, 10);
+    let ex_card = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+    let boxw = create(ex_card, "FathomBox", WS_POPUP, 0, 0, 10, 10);
+    let setupw = create(ex_card, "FathomSetup", WS_POPUP, 0, 0, 10, 10);
     PILL.store(pill as usize, Ordering::SeqCst);
-    STOPW.store(stop as usize, Ordering::SeqCst);
     BOXW.store(boxw as usize, Ordering::SeqCst);
-    // SAFETY: setup calls on windows created above; the edit class is a system class.
+    SETUPW.store(setupw as usize, Ordering::SeqCst);
+    // SAFETY: setup calls on windows created above.
     unsafe {
-        for h in [pill, stop, boxw] {
+        for h in [pill, boxw, setupw] {
             // Keep the overlay out of every screenshot and screen share.
-            let ok = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+            let exclude = std::env::var_os("FATHOM_SHOW_IN_CAPTURE").is_none();
+            let ok = if exclude {
+                SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)
+            } else {
+                1 // debug switch: let screenshots see the overlay
+            };
             if ok == 0 {
                 fathom_core::action_log(
                     "tray",
                     serde_json::json!({"warning": "SetWindowDisplayAffinity failed"}),
                 );
             }
-            SetLayeredWindowAttributes(h, 0, if h == boxw { 245 } else { 232 }, LWA_ALPHA);
         }
-        let cls = w("EDIT");
-        let edit = CreateWindowExW(
-            0,
-            cls.as_ptr(),
-            null(),
-            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32,
-            0,
-            0,
-            10,
-            10,
-            boxw,
-            null_mut(),
-            GetModuleHandleW(null()),
-            null(),
-        );
-        let f = font();
-        SendMessageW(edit, WM_SETFONT, f as usize, 1);
-        EDIT.store(edit as usize, Ordering::SeqCst);
-        let proc_fn: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = edit_proc;
-        let orig = SetWindowLongPtrW(edit, GWLP_WNDPROC, proc_fn as usize as isize);
-        EDIT_PROC.store(orig, Ordering::SeqCst);
-
         if RegisterHotKey(host, HK_BOX, hk_box.mods, hk_box.vk) == 0 {
             // Taken by another program: try the next free chords and say which one won.
             let mut won = None;
@@ -1017,8 +1387,16 @@ pub fn run() -> Result<i32> {
         }
     }
     status::attach(host as usize);
+    if !setup_done() {
+        show_setup();
+    }
     add_tray_icon(host);
     spawn_esc_watch();
+    crate::voice::start(crate::voice::Hooks {
+        submit: Box::new(|t| submit(vec!["do".into(), t], None)),
+        kill: Box::new(kill_now),
+        running: Box::new(status::is_running),
+    });
     fathom_core::action_log(
         "tray",
         serde_json::json!({"started": true, "open_hotkey": hk_box.text, "kill_hotkey": hk_kill.text, "port": port}),
