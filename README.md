@@ -68,7 +68,7 @@ Simple requests never wake a model. Free-form ones go to a small local model tha
 
 ## Works with Claude, never needs it
 
-Fathom runs on a local model by default: no account and no API key. Claude is an optional plug-in behind the same interface. A built-in MCP server is **Planned**, so Claude (or any MCP client) can say "use Fathom to do this".
+Fathom runs on a local model by default: no account and no API key. Claude is an optional plug-in behind the same interface. A built-in MCP server (observe, act, task, status, stop, resume) is **Building**: the crate is written and tested against a mock backend, and still needs wiring to the Windows app. Risky actions return `needs_approval`, and MCP callers cannot approve them. Details: [docs/MCP.md](docs/MCP.md).
 
 ## Roadmap
 
@@ -78,9 +78,9 @@ Fathom runs on a local model by default: no account and no API key. Claude is an
 | M2 | Act: UI Automation first, then window messages and window control, then simulated input | Measured |
 | M3 | Agent loop, rules fast path, local model, app index, habit memory | Measured |
 | M4 | Tray app, hotkeys, status pill, kill switch, approvals, first-run setup | Building |
-| M5 | MCP server and Claude skill file | Planned |
+| M5 | MCP server, Claude skill file, phone steering page | Building |
 | M6 | Voice: local speech-to-text, wake phrase, spoken replies | Planned |
-| M7 | macOS | Planned |
+| M7 | macOS | Building |
 
 "Measured" means the milestone was built and run on a Windows PC. Source for these milestones is being published as each one is cleaned up.
 
@@ -90,7 +90,7 @@ Install and build instructions land with the first source release. Fathom is a R
 
 ## Thanks
 
-Fathom was shaped by reading open-source work in the same space, including DeskDive and OpenDive (both MIT). The full list of what influenced what, with licenses, lives in `docs/REFERENCES.md` alongside the code.
+Fathom was shaped by reading open-source work in the same space, including DeskDive and OpenDive (both MIT). The full list of what influenced what, with licenses, lives in [docs/REFERENCES-mcp.md](docs/REFERENCES-mcp.md) and `docs/REFERENCES.md` as the code lands.
 
 ## License
 
