@@ -32,6 +32,10 @@ pub enum Btn {
     Close,
     ChoiceLocal,
     ChoiceClaude,
+    /// A microphone row on the voice page (0 = Windows default).
+    Mic(u8),
+    WakeToggle,
+    TestMic,
 }
 
 pub type Hits = Vec<(Btn, Rect)>;
@@ -369,9 +373,22 @@ pub struct SetupState {
     pub claude_key: bool,
     pub open_key: String,
     pub kill_key: String,
+    pub talk_key: String,
+    /// Input device names (the Windows default is always offered first).
+    pub mics: Vec<String>,
+    /// Selected row: 0 = Windows default, n = `mics[n - 1]`.
+    pub mic_sel: usize,
+    /// Live input level, 0.0 to 1.0.
+    pub level: f32,
+    pub wake: bool,
+    pub test_msg: String,
+    pub test_running: bool,
+    pub voice_ok: bool,
 }
 
-pub const SETUP_PAGES: usize = 4;
+pub const SETUP_PAGES: usize = 5;
+/// The page with the microphone picker and level meter.
+pub const VOICE_PAGE: usize = 2;
 
 pub fn setup(s: &SetupState, hover: Option<Btn>, scale: f32) -> (Gfx, Hits) {
     let (w, h) = (460.0, 520.0);
@@ -409,6 +426,10 @@ pub fn setup(s: &SetupState, hover: Option<Btn>, scale: f32) -> (Gfx, Hits) {
             "Fathom can think on this PC, or ask Claude. You can change this later from the tray icon.",
         ),
         2 => (
+            "Voice",
+            "Pick your microphone, then hold the talk key to speak, or just say \"Hey Fathom\".",
+        ),
+        3 => (
             "Your controls",
             "You are always in charge. These keys work from anywhere.",
         ),
@@ -567,19 +588,122 @@ pub fn setup(s: &SetupState, hover: Option<Btn>, scale: f32) -> (Gfx, Hits) {
                 hits.push((*btn, r));
             }
         }
-        2 => {
+        VOICE_PAGE => {
+            if !s.voice_ok {
+                g.text(
+                    x,
+                    cy + 20.0,
+                    "Voice isn't included in this build.",
+                    13.0,
+                    Medium,
+                    rgba(AMBER, 1.0),
+                );
+            } else {
+                // Microphone rows: the Windows default first, then up to three devices.
+                let n = (s.mics.len() + 1).min(4);
+                for i in 0..n {
+                    let r = Rect::new(x, cy + i as f32 * 36.0, cw, 32.0);
+                    let sel = s.mic_sel == i;
+                    let hov = hover == Some(Btn::Mic(i as u8));
+                    g.fill_rrect(r, 12.0, rgba(0xFFFFFF, if hov { 0.10 } else { 0.06 }));
+                    if sel {
+                        g.stroke_rrect(r, 12.0, 2.0, rgba(ACCENT, 1.0));
+                    }
+                    let name = if i == 0 {
+                        "Windows default microphone".to_string()
+                    } else {
+                        Gfx::fit(&s.mics[i - 1], 12.5, Medium, cw - 70.0)
+                    };
+                    g.text(
+                        r.x + 14.0,
+                        r.y + 20.5,
+                        &name,
+                        12.5,
+                        Semibold,
+                        rgba(INK, 1.0),
+                    );
+                    if sel {
+                        g.fill_circle(r.x + cw - 20.0, r.y + 16.0, 8.0, rgba(ACCENT, 1.0));
+                        check(&mut g, r.x + cw - 20.0, r.y + 16.0, 0xFFFFFF);
+                    }
+                    hits.push((Btn::Mic(i as u8), r));
+                }
+                // Level meter.
+                let my = cy + n as f32 * 36.0 + 6.0;
+                g.text(x, my + 9.0, "Level", 11.5, Semibold, rgba(INK2, 1.0));
+                let bar = Rect::new(x + 48.0, my + 1.0, cw - 48.0, 9.0);
+                g.fill_rrect(bar, 4.5, rgba(0xFFFFFF, 0.10));
+                let lw = (bar.w * s.level.clamp(0.0, 1.0)).max(0.0);
+                if lw > 4.0 {
+                    g.fill_rrect(
+                        Rect::new(bar.x, bar.y, lw, bar.h),
+                        4.5,
+                        rgba(if s.level > 0.92 { AMBER } else { GREEN }, 1.0),
+                    );
+                }
+                // Test button and its message.
+                let ty2 = my + 24.0;
+                let tb = Rect::new(x, ty2, 112.0, 32.0);
+                button(
+                    &mut g,
+                    tb,
+                    if s.test_running {
+                        "Listening…"
+                    } else {
+                        "Test mic"
+                    },
+                    0,
+                    INK,
+                    hover == Some(Btn::TestMic),
+                    true,
+                );
+                hits.push((Btn::TestMic, tb));
+                let msg = if s.test_msg.is_empty() {
+                    "2 s quiet, then say a sentence".to_string()
+                } else {
+                    Gfx::fit(&s.test_msg, 11.5, Medium, cw - 124.0)
+                };
+                g.text(x + 124.0, ty2 + 20.0, &msg, 11.5, Medium, rgba(INK2, 1.0));
+                // Hands-free toggle.
+                let wr = Rect::new(x, ty2 + 42.0, cw, 36.0);
+                let whov = hover == Some(Btn::WakeToggle);
+                g.fill_rrect(wr, 12.0, rgba(0xFFFFFF, if whov { 0.10 } else { 0.06 }));
+                g.text(
+                    wr.x + 14.0,
+                    wr.y + 23.0,
+                    "Hands-free: say \"Hey Fathom\"",
+                    12.5,
+                    Semibold,
+                    rgba(INK, 1.0),
+                );
+                let sw = Rect::new(wr.x + cw - 54.0, wr.y + 8.0, 40.0, 20.0);
+                g.fill_rrect(
+                    sw,
+                    10.0,
+                    rgba(
+                        if s.wake { ACCENT } else { 0xFFFFFF },
+                        if s.wake { 1.0 } else { 0.2 },
+                    ),
+                );
+                let kx = if s.wake { sw.x + 30.0 } else { sw.x + 10.0 };
+                g.fill_circle(kx, sw.y + 10.0, 8.0, rgba(0xFFFFFF, 1.0));
+                hits.push((Btn::WakeToggle, wr));
+            }
+        }
+        3 => {
             let rows = [
                 (s.open_key.as_str(), "Open the ask bar"),
+                (s.talk_key.as_str(), "Hold to talk, release to send"),
                 (s.kill_key.as_str(), "Stop everything, instantly"),
                 ("Esc  Esc", "Press Escape twice to stop"),
                 ("Stop button", "Always on the pill while Fathom works"),
             ];
             for (i, (k, d)) in rows.iter().enumerate() {
-                let r = Rect::new(x, cy + i as f32 * 62.0, cw, 52.0);
+                let r = Rect::new(x, cy + i as f32 * 50.0, cw, 44.0);
                 g.fill_rrect(r, 14.0, rgba(0xFFFFFF, 0.06));
                 let kt = pretty_key(k);
                 let kw = Gfx::measure(&kt, 12.5, Semibold) + 20.0;
-                let kr = Rect::new(r.x + 12.0, r.y + 11.0, kw, 30.0);
+                let kr = Rect::new(r.x + 12.0, r.y + 7.0, kw, 30.0);
                 g.fill_rrect(kr, 9.0, rgba(0xFFFFFF, 0.12));
                 g.text(
                     kr.x + 10.0,
@@ -591,7 +715,7 @@ pub fn setup(s: &SetupState, hover: Option<Btn>, scale: f32) -> (Gfx, Hits) {
                 );
                 g.text(
                     kr.x + kw + 12.0,
-                    r.y + 31.0,
+                    r.y + 27.0,
                     d,
                     13.0,
                     Medium,
