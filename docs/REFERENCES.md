@@ -1,4 +1,4 @@
-# References
+﻿# References
 
 What came from where. "Code adapted" means source was copied and ported (header notice kept in the file, license text in `THIRD_PARTY_LICENSES/`). "Idea only" means no code was copied.
 
@@ -40,3 +40,9 @@ Windows API signatures were ported from windows-sys 0.61 to 0.101. Example: `MON
 
 ## Measured choices
 - Screenshot: GDI BitBlt vs Windows.Graphics.Capture (`windows-capture` 2.0.1), one-shot capture of the 2560x1440 primary monitor, 10 runs each, this PC: GDI median 20.0 to 20.8 ms, WGC median 192.8 to 204.1 ms. GDI is kept. WGC was not added to the build. Known GDI limit: it captures what is composited on screen, so occluded windows show what covers them, and some protected or GPU-only surfaces can come back black. WGC can capture occluded windows; revisit if that matters.
+## macOS backend (M7)
+| Source | License | What was used |
+|---|---|---|
+| [zicojiao/opendive](https://github.com/zicojiao/opendive) @ e6b7153 | MIT, (c) 2026 OpenDive contributors | `crates/fathom-platform-mac/src/safety.rs`: the risky-label verb list and word-boundary prefix rule, and the Return / Cmd+Delete risky-chord rule, ported from `Sources/DiveKit/Agent/ActionRisk.swift` (Swift to Rust, extended with "install", "log in", "sign in"). The key-name-table idea follows `Input/KeyMap.swift`; the table itself is rewritten from Apple's public `kVK_*` constants. OpenDive's KeyMap credits open-computer-use (MIT, iFurySt); no code from it is used here. |
+
+OpenDive's MIT notice: permission to use, copy, modify and distribute is granted provided the copyright and permission notice are included; see its LICENSE.
