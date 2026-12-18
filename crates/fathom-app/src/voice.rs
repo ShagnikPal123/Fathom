@@ -287,6 +287,12 @@ mod imp {
         // partials in a row starts right away; the finished command then must not repeat it.
         let mut cand: Option<(String, u8)> = None;
         let mut fired: Option<(String, &str)> = None;
+        let mut dict = crate::dictate::Dictation::new();
+        let t0 = Instant::now();
+        let t_ms = |t: &Instant| (t.elapsed().as_secs_f64() * 1000.0) as u64;
+        if let Some(p) = std::env::var_os("FATHOM_VOICE_TEST_WAV") {
+            feed_wav(p.into(), voice.audio_sender());
+        }
         loop {
             if RELOAD.load(Ordering::SeqCst) {
                 break;
@@ -301,7 +307,19 @@ mod imp {
                 was_running = running;
             }
             match voice.events.recv_timeout(Duration::from_millis(200)) {
+                Ok(VoiceEvent::Command { text }) if dict.is_dictating() => {
+                    // Dictation: make the field match the final transcript, then stop.
+                    let e = dict.finish(text.trim());
+                    let ok = crate::dictate::inject(&e);
+                    log(
+                        json!({"dictate_final": text.trim(), "edit_chars": e.text.chars().count(),
+                        "backspaces": e.backspaces, "typed": ok, "t_ms": t_ms(&t0)}),
+                    );
+                    dict.reset();
+                    cand = None;
+                }
                 Ok(VoiceEvent::Command { text }) => {
+                    dict.reset();
                     let text = text.trim().to_string();
                     let already = fired.take().is_some_and(|(early, rule)| {
                         fathom_core::norm(&text).starts_with(&fathom_core::norm(&early))
@@ -315,10 +333,26 @@ mod imp {
                 }
                 // Show the listening state on the pill while idle, then clear it.
                 Ok(VoiceEvent::WakeHeard | VoiceEvent::Listening(true)) if !running => {
-                    status::set(Phase::Listening, "ListeningÃ¢â‚¬Â¦");
+                    status::set(Phase::Listening, "Listening...");
                 }
                 Ok(VoiceEvent::Partial { text, stable }) if !running => {
                     let s = stable.trim().to_string();
+                    // Live dictation: type the stable words now, unless this is a command.
+                    let is_cmd = fathom_core::parse_phrase(&s).is_some_and(|p| p.rule != "type");
+                    let e = dict.update(&s, is_cmd);
+                    if !e.is_empty() {
+                        let ok = crate::dictate::inject(&e);
+                        log(json!({"dictate": e.text, "backspaces": e.backspaces,
+                            "typed": ok, "t_ms": t_ms(&t0)}));
+                    }
+                    if dict.is_dictating() {
+                        let t = text.trim();
+                        status::set(
+                            Phase::Listening,
+                            if t.is_empty() { "Listening..." } else { t },
+                        );
+                        continue;
+                    }
                     if fired.is_none()
                         && let Some(p) = fathom_core::parse_phrase(&s)
                         && p.rule != "type"
@@ -339,17 +373,14 @@ mod imp {
                     let t = text.trim();
                     status::set(
                         Phase::Listening,
-                        if t.is_empty() {
-                            "ListeningÃ¢â‚¬Â¦"
-                        } else {
-                            t
-                        },
+                        if t.is_empty() { "Listening..." } else { t },
                     );
                 }
                 Ok(VoiceEvent::Listening(false) | VoiceEvent::Discarded)
                 | Ok(VoiceEvent::Ignored { .. }) => {
                     cand = None;
                     fired = None;
+                    dict.reset();
                     if status::get().0 == Phase::Listening {
                         status::set(Phase::Idle, "");
                     }
@@ -364,6 +395,46 @@ mod imp {
         *PTT_TX.lock().unwrap() = None;
         drop(mic);
         let _ = voice.shutdown();
+    }
+
+    /// Test aid (env `FATHOM_VOICE_TEST_WAV`): after 6 s, "hold" push-to-talk and stream a
+    /// 16 kHz mono 16-bit WAV into the engine at real-time speed, then release. Exercises the
+    /// whole path from audio to typed text without a microphone.
+    fn feed_wav(path: PathBuf, tx: Sender<Input>) {
+        std::thread::spawn(move || {
+            let Ok(b) = std::fs::read(&path) else {
+                log(json!({"test_wav": "unreadable"}));
+                return;
+            };
+            let data = b
+                .windows(4)
+                .position(|w| w == b"data")
+                .map(|i| &b[i + 8..])
+                .unwrap_or(&[]);
+            let pcm: Vec<f32> = data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| i16::from_le_bytes(*c) as f32 / 32768.0)
+                .collect();
+            std::thread::sleep(Duration::from_secs(6));
+            log(json!({"test_wav": "start", "secs": pcm.len() as f32 / 16000.0}));
+            let _ = tx.send(Input::Ctl(Ctl::PttDown));
+            let t0 = Instant::now();
+            for (i, ch) in pcm.chunks(1600).enumerate() {
+                let _ = tx.send(Input::Audio(ch.to_vec()));
+                let due = Duration::from_millis(100 * (i as u64 + 1));
+                if let Some(w) = due.checked_sub(t0.elapsed()) {
+                    std::thread::sleep(w);
+                }
+            }
+            for _ in 0..10 {
+                let _ = tx.send(Input::Audio(vec![0.0; 1600]));
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = tx.send(Input::Ctl(Ctl::PttUp));
+            log(json!({"test_wav": "released", "ms": t0.elapsed().as_millis() as u64}));
+        });
     }
 
     /// Hold-to-talk: audio goes in while the key is down; releasing it finishes the command.
@@ -382,7 +453,7 @@ mod imp {
         let _ = tx.send(Input::Ctl(Ctl::PttDown));
         status::set(
             Phase::Listening,
-            format!("ListeningÃ¢â‚¬Â¦ release {text} to send"),
+            format!("Listening... release {text} to send"),
         );
         std::thread::spawn(move || {
             let t0 = Instant::now();
@@ -432,7 +503,7 @@ mod imp {
                     if TEST_REQ.swap(false, Ordering::SeqCst) {
                         cal = Some((Calibrator::new(), Instant::now()));
                         TEST_ON.store(true, Ordering::SeqCst);
-                        set_msg("Stay quiet for 2 secondsÃ¢â‚¬Â¦");
+                        set_msg("Stay quiet for 2 seconds...");
                     }
                     let Ok(Input::Audio(a)) = rx.recv_timeout(Duration::from_millis(100)) else {
                         continue;
@@ -451,7 +522,7 @@ mod imp {
                             }
                         }
                         if (2.0..2.2).contains(&el) {
-                            set_msg("Now say a sentence at your normal volumeÃ¢â‚¬Â¦");
+                            set_msg("Now say a sentence at your normal volume...");
                         }
                         if el >= 5.0 {
                             match c.finish() {
