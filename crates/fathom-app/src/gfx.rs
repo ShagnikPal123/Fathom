@@ -315,7 +315,7 @@ impl Gfx {
     /// BGRA premultiplied bytes for a layered window / DIB section.
     pub fn to_bgra(&self) -> Vec<u8> {
         let mut v = self.pm.data().to_vec();
-        for px in v.chunks_exact_mut(4) {
+        for px in v.as_chunks_mut::<4>().0.iter_mut() {
             px.swap(0, 2);
         }
         v
@@ -326,7 +326,12 @@ impl Gfx {
 fn box_blur_alpha(pm: &mut Pixmap, r: usize) {
     let (w, h) = (pm.width() as usize, pm.height() as usize);
     let data = pm.data_mut();
-    let mut a: Vec<f32> = data.chunks_exact(4).map(|p| p[3] as f32).collect();
+    let mut a: Vec<f32> = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[3] as f32)
+        .collect();
     let mut tmp = vec![0f32; a.len()];
     let norm = (2 * r + 1) as f32;
     for y in 0..h {
@@ -361,7 +366,7 @@ fn box_blur_alpha(pm: &mut Pixmap, r: usize) {
             }
         }
     }
-    for (i, p) in data.chunks_exact_mut(4).enumerate() {
+    for (i, p) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         p[3] = a[i].round() as u8;
     }
 }
