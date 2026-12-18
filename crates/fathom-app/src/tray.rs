@@ -1317,7 +1317,12 @@ pub fn run() -> Result<i32> {
     unsafe {
         for h in [pill, boxw, setupw] {
             // Keep the overlay out of every screenshot and screen share.
-            let ok = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+            let exclude = std::env::var_os("FATHOM_SHOW_IN_CAPTURE").is_none();
+            let ok = if exclude {
+                SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)
+            } else {
+                1 // debug switch: let screenshots see the overlay
+            };
             if ok == 0 {
                 fathom_core::action_log(
                     "tray",
