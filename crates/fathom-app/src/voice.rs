@@ -283,6 +283,10 @@ mod imp {
         *PTT_TX.lock().unwrap() = Some(voice.audio_sender());
         log(json!({"listening": mic.device_name, "hands_free": wake}));
         let mut was_running = false;
+        // Act while speaking: a rule that matches the stable part of the transcript on two
+        // partials in a row starts right away; the finished command then must not repeat it.
+        let mut cand: Option<(String, u8)> = None;
+        let mut fired: Option<(String, &str)> = None;
         loop {
             if RELOAD.load(Ordering::SeqCst) {
                 break;
@@ -299,24 +303,53 @@ mod imp {
             match voice.events.recv_timeout(Duration::from_millis(200)) {
                 Ok(VoiceEvent::Command { text }) => {
                     let text = text.trim().to_string();
-                    if !text.is_empty() {
+                    let already = fired.take().is_some_and(|(early, rule)| {
+                        fathom_core::norm(&text).starts_with(&fathom_core::norm(&early))
+                            && fathom_core::parse_phrase(&text).is_some_and(|p| p.rule == rule)
+                    });
+                    cand = None;
+                    if !text.is_empty() && !already {
                         log(json!({"command_chars": text.chars().count()}));
                         (h.submit)(text);
                     }
                 }
                 // Show the listening state on the pill while idle, then clear it.
                 Ok(VoiceEvent::WakeHeard | VoiceEvent::Listening(true)) if !running => {
-                    status::set(Phase::Listening, "Listeningâ€¦");
+                    status::set(Phase::Listening, "ListeningÃ¢â‚¬Â¦");
                 }
-                Ok(VoiceEvent::Partial { text, .. }) if !running => {
+                Ok(VoiceEvent::Partial { text, stable }) if !running => {
+                    let s = stable.trim().to_string();
+                    if fired.is_none()
+                        && let Some(p) = fathom_core::parse_phrase(&s)
+                        && p.rule != "type"
+                    {
+                        let n = match &cand {
+                            Some((c, n)) if *c == s => n + 1,
+                            _ => 1,
+                        };
+                        cand = Some((s.clone(), n));
+                        if n >= 2 {
+                            log(json!({"early_rule": p.rule}));
+                            fired = Some((s.clone(), p.rule));
+                            (h.submit)(s);
+                        }
+                    } else if fired.is_none() {
+                        cand = None;
+                    }
                     let t = text.trim();
                     status::set(
                         Phase::Listening,
-                        if t.is_empty() { "Listeningâ€¦" } else { t },
+                        if t.is_empty() {
+                            "ListeningÃ¢â‚¬Â¦"
+                        } else {
+                            t
+                        },
                     );
                 }
                 Ok(VoiceEvent::Listening(false) | VoiceEvent::Discarded)
                 | Ok(VoiceEvent::Ignored { .. }) => {
+                    cand = None;
+                    fired = None;
                     if status::get().0 == Phase::Listening {
                         status::set(Phase::Idle, "");
                     }
@@ -349,7 +382,7 @@ mod imp {
         let _ = tx.send(Input::Ctl(Ctl::PttDown));
         status::set(
             Phase::Listening,
-            format!("Listeningâ€¦ release {text} to send"),
+            format!("ListeningÃ¢â‚¬Â¦ release {text} to send"),
         );
         std::thread::spawn(move || {
             let t0 = Instant::now();
@@ -399,7 +432,7 @@ mod imp {
                     if TEST_REQ.swap(false, Ordering::SeqCst) {
                         cal = Some((Calibrator::new(), Instant::now()));
                         TEST_ON.store(true, Ordering::SeqCst);
-                        set_msg("Stay quiet for 2 secondsâ€¦");
+                        set_msg("Stay quiet for 2 secondsÃ¢â‚¬Â¦");
                     }
                     let Ok(Input::Audio(a)) = rx.recv_timeout(Duration::from_millis(100)) else {
                         continue;
@@ -418,7 +451,7 @@ mod imp {
                             }
                         }
                         if (2.0..2.2).contains(&el) {
-                            set_msg("Now say a sentence at your normal volumeâ€¦");
+                            set_msg("Now say a sentence at your normal volumeÃ¢â‚¬Â¦");
                         }
                         if el >= 5.0 {
                             match c.finish() {
