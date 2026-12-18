@@ -44,3 +44,26 @@ M = measured on Shagnik's PC, E = estimate from web sources.
 | 14 | TwIL 8B, non-commercial (E) | 8 | 14 | 11 | 0 | 3 | 36 |
 
 Open: router overhead, 0.8B, Nanbeige, Bonsai and 9B benchmarks need the PC. Gemma 4 license needs confirmation.
+
+## Halving voice-to-action latency (design targets; all "after" numbers are estimates)
+Counted from end of speech. M = measured on Shagnik's PC, E = estimate, S = from a source.
+
+| Stage (ms) | "Open Notepad" before | after | Long command (~10 steps) before | after |
+|---|--:|--:|--:|--:|
+| End-of-speech detection | 400 | 150 | 450 | 150 |
+| Speech-to-text tail | 200 | 60 | 900 | 150 |
+| Model calls | 0 | 0 | 10 x 300 = 3,000 | 5 x 250 = 1,250 |
+| Act + wait + verify | 300 | 250 | 10 x 300 = 3,000 | 10 x 200 = 2,000 |
+| **Total (all E)** | **900** | **460** | **7,350** | **3,550** |
+
+Levers, in suggested order:
+1. Shrink the prompt (focused window, actionable elements, deltas; ~600 tokens). Prefill is ~70 ms of a 145-220 ms 2B step (1.7k tokens at ~23k tok/s, M). Saves ~45 ms/step (E).
+2. Shrink the answer (drop `reason`, compact action codes). Decode is ~70 ms of a 2B step (M); Gemma's long `reason` text cost 100-300 ms (M). Saves 40-250 ms/step (E).
+3. Fix Qwen3.5 prompt caching (re-reads ~520 tokens per warm step, M; Gemma re-reads 12-19, M). A third-party test found prompt cache sped agent steps up 3.36x and a draft model added only 1.10x on top (S, one laptop), so cache first and skip speculative decoding for now.
+4. Push-to-talk (end of speech = key release, 0 ms) or fire rules on a grammar-complete partial transcript after ~150 ms instead of 400+ ms silence; longer wait if the sentence could continue. OpenAI's realtime "semantic VAD" uses the same idea (S).
+5. Streaming STT. Moonshine v2 response latency on an Apple M3 CPU: Tiny 50 ms, Small 148 ms, Medium 258 ms vs Whisper Small 1,940 ms; word error 12.0 / 7.8 / 6.7% (S, arXiv 2602.12241). License is only described as "permissive": verify. Not benchmarked on Windows or on this PC.
+6. Wait on UI Automation events instead of fixed sleeps; re-read only the changed element (E, ~100 ms/step).
+7. Batch up to 3 actions per model call with code-checked "wait for window X" conditions (E).
+8. Pipeline: run safe first actions while the model plans the rest; risky actions still pass the permission gate (E).
+
+Floor: the app's own launch and animations (a few hundred ms) cannot be removed, so the simple case bottoms out near 0.4-0.5 s.
