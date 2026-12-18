@@ -8,11 +8,13 @@ use std::path::PathBuf;
 
 mod bench;
 mod doctor;
+mod gfx;
 mod runner;
 mod sound;
 mod status;
 #[cfg(windows)]
 mod tray;
+mod ui;
 #[cfg(windows)]
 mod voice;
 

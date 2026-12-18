@@ -19,13 +19,18 @@ fathom-brain = { path = "../fathom-brain" }
 clap = { version = "4.6", features = ["derive"] }
 serde_json.workspace = true
 anyhow = "1"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+fontdue = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 fathom-platform-win = { path = "../fathom-platform-win" }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
     "Win32_Media_Audio",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_UI_HiDpi",
@@ -33,3 +38,6 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
