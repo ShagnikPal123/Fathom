@@ -16,7 +16,6 @@ mod paths;
 mod phrase;
 mod platform;
 pub mod protocol;
-pub mod random;
 mod risk;
 mod safety;
 mod tree;
@@ -34,7 +33,10 @@ pub use agent::{
 pub use appmatch::{AppEntry, AppMatch, Scored, clean_query, decide, edit_distance, norm, rank};
 pub use chord::{Chord, parse_chord};
 pub use fuzzy::fuzzy_score;
-pub use intent::{asks_for_a_choice, normalize as normalize_request};
+pub use intent::{
+    asks_for_a_choice, normalize as normalize_request, pick as random_pick_index, random_numbers,
+    random_pick,
+};
 pub use memory::{ACCEPT_AFTER, Correction, Habit, Memory, storable};
 pub use model::*;
 pub use monitor::{RelativePosition, relative_position, resolve_monitor, snap_bounds};

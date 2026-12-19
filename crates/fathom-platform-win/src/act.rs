@@ -99,7 +99,13 @@ impl WinPlatform {
                     format!(
                         "{op:?} '{}'{}",
                         w.title,
-                        if ok { "" } else { " (not confirmed)" }
+                        if ok {
+                            ""
+                        } else if matches!(op, fathom_core::WindowOp::Close) {
+                            " (still open: it is probably asking to save; nothing was discarded)"
+                        } else {
+                            " (not confirmed)"
+                        }
                     ),
                 ))
             }

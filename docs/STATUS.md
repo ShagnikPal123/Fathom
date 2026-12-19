@@ -53,3 +53,15 @@ Remaining plan:
 2. Answer path (not built): router sends questions to rules/tools for time and math, a small thinking budget model for the rest; show in the pill, optional speech. Thinking scales with complexity; multi-step jobs like Google Calendar go through the browser UI with approvals. Needs a pill answer view and a TTS hook from the PC thread.
 3. Closing-apps errors, pin-to-taskbar icon (app icon resource), and "hey fathom" wake-word sensitivity belong to the PC/voice thread.
 4. Write docs/MODELS.md from the optimized-builds research (Unsloth UD-Q4_K_XL, imatrix, MTP draft ~1.3x, prompt cache first) and benchmark the backup race latency.
+
+
+## Comprehension round (2026-12-19)
+Done and tested on the PC:
+- `intent.rs`: changes of mind ("open notes, actually no, open the calculator") and negations ("don't type, instead write random numbers") are reduced to the final instruction before rules or the model see them. 25-phrasing table test passes (offline, no model). Not measured: a model-in-the-loop pass rate before/after.
+- "write N random numbers/digits" generates them locally and types them: ran through the tray into Notepad, numbers appeared. "click a random <noun>" observes, filters clickable items, picks with an RNG and clicks: ran in Calculator (picks differed across runs).
+- A new `do` request while one runs now stops the old one first (supersede); not run against a real mid-task change of mind.
+- Live dictation no longer types instructions (don't/instead/random numbers, command verbs) and erases text already typed if such words arrive later; unit tested only, not with a real voice.
+- "close/quit/exit/minimize/maximize/restore <app>" is now a Tier-0 rule (no model). `close calculator` returned ok in 77 ms, but a Calculator window was still found afterwards, so closing is NOT confirmed working. Unsaved-changes dialogs: Notepad's `*` title asks approval first (Allow click never tested); otherwise a still-open window is reported as "probably asking to save", never discarded. Explorer window and Edge tab (Ctrl+W) closing not tested.
+- System prompt now tells the model about corrections, negations and "random".
+
+NOT done (no budget): embedded .ico / AppUserModelID / taskbar pin (the exe still has no icon resource); wake-phrase fuzzy variants, pre-roll buffer, VAD/AGC tuning and GPU Whisper (CPU base.en only; no word-accuracy-vs-noise numbers); integrating the parallel verifier / Qwen model-race thread; answering questions like "what's the time" or "4*4" and Google Calendar tasks; model-based comprehension eval.

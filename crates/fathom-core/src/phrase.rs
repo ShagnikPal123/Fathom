@@ -256,26 +256,21 @@ fn parse_move(rest: &str) -> Option<Parsed> {
 
 /// Parse one request. `None` means "not a Tier-0 phrase".
 pub fn parse(input: &str) -> Option<Parsed> {
-    // Keep only the user's last live instruction ("no wait, ...", "don't X, instead Y").
+    // Changes of mind and "don't X, instead Y" first: only the final intent is parsed.
     let normalized = crate::intent::normalize(input);
     let input = normalized.as_str();
+    if let Some(text) = crate::intent::random_numbers(&strip_polite(input)) {
+        return Some(Parsed {
+            action: Action::Type { text, target: None },
+            rule: "type.random",
+        });
+    }
     let s = strip_polite(input);
     if s.is_empty() {
         return None;
     }
     let l = s.to_ascii_lowercase();
     let l = l.trim();
-
-    // --- "write random numbers": Fathom makes the values up itself ---
-    // A target app ("... in notepad") is left to the model, which can check the window.
-    if !(l.contains(" in ") || l.contains(" into ") || l.contains(" on "))
-        && let Some(text) = crate::random::generate_for(l)
-    {
-        return Some(Parsed {
-            action: Action::Type { text, target: None },
-            rule: "type.random",
-        });
-    }
 
     // --- bare phrases ---
     match l {
@@ -323,6 +318,36 @@ pub fn parse(input: &str) -> Option<Parsed> {
                 },
                 rule,
             });
+        }
+    }
+    // "close calculator", "quit the notepad window", "minimize files": a named app window.
+    for (verb, op, rule) in [
+        ("close", WindowOp::Close, "window.close"),
+        ("quit", WindowOp::Close, "window.close"),
+        ("exit", WindowOp::Close, "window.close"),
+        ("minimize", WindowOp::Minimize, "window.minimize"),
+        ("maximize", WindowOp::Maximize, "window.maximize"),
+        ("restore", WindowOp::Restore, "window.restore"),
+    ] {
+        if let Some(rest) = l.strip_prefix(verb)
+            && rest.starts_with(' ')
+            && !is_this(rest.trim())
+        {
+            let orig = s[verb.len()..].trim();
+            let name = clean_target(orig);
+            let tl = format!(" {} ", name.to_lowercase());
+            let compound = [" and ", " then ", " & ", ", "]
+                .iter()
+                .any(|c| tl.contains(c));
+            let generic = ["tab", "tabs", "all", "everything", "window", "windows"]
+                .contains(&name.to_lowercase().as_str());
+            if !name.is_empty() && !compound && !generic {
+                let title = builtin_alias(&name).map(str::to_string).unwrap_or(name);
+                return Some(Parsed {
+                    action: Action::WindowOp { title, op },
+                    rule,
+                });
+            }
         }
     }
     if matches!(
@@ -691,23 +716,5 @@ mod tests {
         );
         assert!(parse("compare the prices in my open tabs").is_none());
         assert!(parse("").is_none());
-    }
-}
-
-#[cfg(test)]
-mod comprehension_tests {
-    use super::*;
-
-    #[test]
-    fn meta_instruction_writes_random_numbers_not_the_sentence() {
-        let p = parse("don't type, instead write random numbers").expect("parsed");
-        assert_eq!(p.rule, "type.random");
-        match p.action {
-            Action::Type { text, .. } => {
-                assert!(!text.contains("instead"));
-                assert!(text.chars().any(|c| c.is_ascii_digit()));
-            }
-            other => panic!("expected Type, got {other:?}"),
-        }
     }
 }

@@ -37,7 +37,11 @@ pub struct Dictation {
 const COMMAND_VERBS: &[&str] = &[
     "open", "launch", "start", "close", "new", "switch", "go", "scroll", "minimize", "minimise",
     "maximize", "maximise", "snap", "press", "click", "stop", "cancel", "undo", "redo", "save",
-    "copy", "paste", "cut", "select", "focus", "move", "restore", "quit", "run", "show",
+    "copy", "paste", "cut", "select", "focus", "move", "restore", "quit", "run", "show", "don't",
+    "dont", "do", "never", "instead", "actually", "write", "generate", "make", "create", "give",
+    "tell", "find", "search", "play", "add", "remind", "read", "take", "type", "what", "how",
+    "why", "wait", "no", "hold", "turn", "change", "delete", "remove", "send", "download",
+    "install",
 ];
 
 impl Default for Dictation {
@@ -72,6 +76,34 @@ impl Dictation {
     /// A growing stable transcript arrived. Returns the edit to apply, if any.
     pub fn update(&mut self, stable: &str, is_command: bool) -> Edit {
         let words: Vec<&str> = stable.split_whitespace().collect();
+        // "don't type, instead ..." / "random numbers" are instructions, never text: if it shows
+        // up after typing started, erase what was typed and leave the request to the brain.
+        let low = stable.to_lowercase();
+        let meta = [
+            "don't type",
+            "dont type",
+            "do not type",
+            "instead",
+            "no wait",
+            "never mind",
+            "scratch that",
+            "random number",
+            "random digit",
+        ]
+        .iter()
+        .any(|m| low.contains(m));
+        if meta && self.mode != Mode::Command {
+            let was = self.mode == Mode::Dictating;
+            self.mode = Mode::Command;
+            if was {
+                let backspaces = self.typed.chars().count();
+                self.typed.clear();
+                return Edit {
+                    backspaces,
+                    text: String::new(),
+                };
+            }
+        }
         if self.mode == Mode::Undecided {
             let first = words.first().map(|w| {
                 w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -203,8 +235,8 @@ mod tests {
     #[test]
     fn fixes_only_the_changed_tail() {
         let mut d = Dictation::new();
-        d.update("write the whether", false);
-        let e = d.update("write the weather report", false);
+        d.update("check the whether", false);
+        let e = d.update("check the weather report", false);
         // "whether " and "weather " share the leading "w": only the rest is replaced.
         assert_eq!(e.backspaces, "hether ".len());
         assert_eq!(e.text, "eather report ");
@@ -228,5 +260,19 @@ mod tests {
         assert!(d.finish("open notepad").is_empty());
         let mut d = Dictation::new();
         assert!(d.update("remind me tomorrow", true).is_empty());
+    }
+
+    #[test]
+    fn instructions_are_not_typed_and_typed_text_is_erased() {
+        let mut d = Dictation::new();
+        assert!(d.update("don't type", false).is_empty());
+        assert!(!d.is_dictating());
+        let mut d = Dictation::new();
+        let e = d.update("the meeting is at noon", false);
+        assert!(!e.text.is_empty());
+        let e = d.update("the meeting is at noon no wait", false);
+        assert_eq!(e.backspaces, "the meeting is at noon ".len());
+        assert!(e.text.is_empty());
+        assert!(!d.is_dictating());
     }
 }

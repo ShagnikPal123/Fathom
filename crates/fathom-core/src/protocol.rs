@@ -13,10 +13,10 @@ select{element_id}, window{title,op}, move_window{title,monitor,side}, done{summ
 Rules: element_id comes from the outline [id]; never guess coordinates; keys look like ctrl+s or enter; \
 use done as soon as the task is complete: if your last action worked and the outline (or its value) already shows the result, answer done instead of repeating it; use fail only if it cannot be done; \
 never repeat an action that already had no effect; reply with JSON only.\n\
-Understand the person: if they changed their mind (no wait, actually, instead, scratch that) follow only their LAST instruction; \
-\"don't X, instead Y\" means do Y and never X. \"random\", \"any\", \"whatever\" and \"surprise me\" mean YOU choose one concrete option right now: \
-make the value up yourself (type random numbers like 48 17 93) or click any one real, visible candidate from the outline; never ask which, never hover around or explore, never just echo their words back. \
-Type the user's own words only when they asked for that exact text. If the target is not on screen, scroll or open it; use fail with the reason only when it truly cannot be done.";
+Understand the request before acting: do exactly what the user finally wants. If they correct themselves \
+(\"actually\", \"instead\", \"no wait\") follow only the last instruction. \"Don't type X\" means do NOT type X. \
+Words that only describe what to do (\"write random numbers\") are never typed literally: do the thing. \
+\"Random\" means you choose: pick or make up the value yourself, never click or type the word random, and never wander around.";
 
 /// The strict schema: one variant per action with its required fields.
 pub fn action_schema() -> Value {
