@@ -251,6 +251,11 @@ pub fn run(
     let mut prev_digest: Option<u64> = None;
     let mut errors_in_a_row = 0u32;
     model.reset();
+    // Follow only the user's last live instruction ("no wait, ...", "don't X, instead Y").
+    let live = crate::intent::normalize(&state.task);
+    if live != state.task {
+        state.task = live;
+    }
 
     // A killed run left an action in flight: its outcome is unknown.
     if let Some(a) = state.pending.take() {

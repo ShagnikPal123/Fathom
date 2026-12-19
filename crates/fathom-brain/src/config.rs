@@ -11,12 +11,15 @@
 //! ANTHROPIC_BASE_URL, ANTHROPIC_VERSION.
 
 use crate::{
+    catalog,
     claude::Claude,
     local::{LocalConfig, LocalLlama},
     openai::{Flavor, OpenAiCompat},
+    parallel::{Parallel, RaceTuning},
 };
 use fathom_core::{Model, home_dir};
 use serde_json::Value;
+use std::sync::Arc;
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,13 +81,7 @@ impl BrainConfig {
     }
 
     pub fn local(&self) -> Result<LocalConfig, String> {
-        let server = self
-            .s(&["local", "server"], "FATHOM_LLAMA_SERVER")
-            .or_else(|| discover_server().map(|p| p.to_string_lossy().into_owned()))
-            .ok_or(
-                "no llama-server found: set FATHOM_LLAMA_SERVER or local.server in config.json, \
-                 or put llama-server.exe in the Fathom data folder's `llama` folder",
-            )?;
+        let server = self.server()?;
         let model = self
             .s(&["local", "model"], "FATHOM_MODEL_PATH")
             .or_else(|| discover_model().map(|p| p.to_string_lossy().into_owned()))
@@ -92,25 +89,154 @@ impl BrainConfig {
                 "no model file found: set FATHOM_MODEL_PATH or local.model in config.json, \
                  or put a .gguf in the Fathom data folder's `models` folder",
             )?;
-        let model_path = PathBuf::from(model);
+        Ok(self.local_cfg(
+            "local",
+            server,
+            PathBuf::from(model),
+            300,
+            "llama-server.log",
+        ))
+    }
+
+    fn server(&self) -> Result<PathBuf, String> {
+        self.s(&["local", "server"], "FATHOM_LLAMA_SERVER")
+            .map(PathBuf::from)
+            .or_else(discover_server)
+            .ok_or_else(|| {
+                "no llama-server found: set FATHOM_LLAMA_SERVER or local.server in config.json, \
+                 or put llama-server.exe in the Fathom data folder's `llama` folder"
+                    .to_string()
+            })
+    }
+
+    fn local_cfg(
+        &self,
+        section: &str,
+        server_exe: PathBuf,
+        model_path: PathBuf,
+        default_idle: u64,
+        log: &str,
+    ) -> LocalConfig {
         let label = format!(
-            "local:{}",
+            "{}:{}",
+            section,
             model_path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("model")
         );
-        Ok(LocalConfig {
-            server_exe: server.into(),
+        // The model's own needs first (Qwen4 MoE offload ...), then the user's `args`.
+        let mut extra_args = catalog::extra_args_for(&model_path);
+        if let Some(a) = self.raw[section]["args"].as_array() {
+            extra_args.extend(a.iter().filter_map(|v| v.as_str().map(str::to_string)));
+        }
+        LocalConfig {
+            server_exe,
             model_path,
-            ctx: self.n(&["local", "ctx"]).unwrap_or(8192) as u32,
-            gpu_layers: self.n(&["local", "gpu_layers"]).unwrap_or(99) as u32,
-            idle_timeout: Duration::from_secs(self.n(&["local", "idle_secs"]).unwrap_or(300)),
+            ctx: self.n(&[section, "ctx"]).unwrap_or(8192) as u32,
+            gpu_layers: self.n(&[section, "gpu_layers"]).unwrap_or(99) as u32,
+            idle_timeout: Duration::from_secs(
+                self.n(&[section, "idle_secs"]).unwrap_or(default_idle),
+            ),
             wait_ready: Duration::from_secs(60),
-            log_path: Some(home_dir().join("llama-server.log")),
+            log_path: Some(home_dir().join(log)),
             label,
-        })
+            extra_args,
+        }
     }
+
+    /// How the second, stronger model runs beside the fast one. `off` turns it off,
+    /// `race` (default when a backup model exists) runs both and lets the first valid
+    /// answer win while the other one checks it.
+    pub fn backup_mode(&self) -> BackupMode {
+        match self
+            .s(&["backup", "mode"], "FATHOM_BACKUP_MODE")
+            .map(|m| m.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("off" | "none" | "false" | "0") => BackupMode::Off,
+            _ => BackupMode::Race,
+        }
+    }
+
+    /// The backup model's launch settings, or `None` if there is none (or it is turned off).
+    /// Order: FATHOM_BACKUP_MODEL / backup.model, then a Qwen4 file, then a Qwen3.5 9B, then
+    /// a Gemma 4 E4B in the models folder. It never picks the fast model's own file.
+    pub fn backup_local(&self, fast: &LocalConfig) -> Option<LocalConfig> {
+        if self.backup_mode() == BackupMode::Off {
+            return None;
+        }
+        let path = self
+            .s(&["backup", "model"], "FATHOM_BACKUP_MODEL")
+            .map(PathBuf::from)
+            .or_else(|| discover_backup(&fast.model_path))?;
+        if path == fast.model_path || !path.is_file() {
+            return None;
+        }
+        // A backup that is idle for two minutes is unloaded, so its RAM/VRAM comes back.
+        Some(self.local_cfg(
+            "backup",
+            fast.server_exe.clone(),
+            path,
+            120,
+            "llama-server-backup.log",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupMode {
+    Off,
+    Race,
+}
+
+fn gguf_files() -> Vec<(PathBuf, u64)> {
+    let mut found = Vec::new();
+    for root in search_roots() {
+        if let Ok(rd) = std::fs::read_dir(root.join("models")) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
+                    && let Ok(m) = e.metadata()
+                {
+                    found.push((p, m.len()));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Pick the backup among the downloaded models: Qwen4, then Qwen3.5 9B, then Gemma 4 E4B.
+fn discover_backup(fast: &std::path::Path) -> Option<PathBuf> {
+    let name = |p: &PathBuf| {
+        p.file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let rank = |p: &PathBuf| {
+        let n = name(p);
+        if n.contains("mmproj") || n.contains("engram") || n.contains("uncensored") {
+            None
+        } else if n.contains("qwen4") {
+            Some(0)
+        } else if n.contains("qwen3.5-9b") {
+            Some(1)
+        } else if n.contains("e4b") && n.contains("gemma") {
+            Some(2)
+        } else {
+            None
+        }
+    };
+    let mut c: Vec<(u8, PathBuf)> = gguf_files()
+        .into_iter()
+        .filter(|(p, _)| p != fast)
+        .filter_map(|(p, _)| rank(&p).map(|r| (r, p)))
+        .collect();
+    c.sort();
+    c.into_iter().next().map(|(_, p)| p)
 }
 
 /// Folders searched, in order, when nothing is configured: the Fathom data folder, then
@@ -144,20 +270,7 @@ fn discover_server() -> Option<PathBuf> {
 /// A .gguf in a known `models` folder; the 4B Qwen3.5 the benchmark settled on wins,
 /// then any other Qwen, then the smallest file.
 fn discover_model() -> Option<PathBuf> {
-    let mut found: Vec<(PathBuf, u64)> = Vec::new();
-    for root in search_roots() {
-        if let Ok(rd) = std::fs::read_dir(root.join("models")) {
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
-                    && let Ok(m) = e.metadata()
-                {
-                    found.push((p, m.len()));
-                }
-            }
-        }
-    }
+    let mut found = gguf_files();
     let rank = |p: &PathBuf| {
         let n = p
             .file_name()
@@ -186,7 +299,20 @@ pub fn build_model(
     model_override: Option<&str>,
 ) -> Result<Box<dyn Model>, String> {
     match kind {
-        BrainKind::Local => Ok(Box::new(LocalLlama::new(cfg.local()?))),
+        BrainKind::Local => {
+            let fast_cfg = cfg.local()?;
+            // A second, stronger model beside the fast one when one is installed.
+            let backup = cfg.backup_local(&fast_cfg);
+            let fast: Arc<dyn Model> = Arc::new(LocalLlama::new(fast_cfg));
+            Ok(match backup {
+                Some(b) => Box::new(Parallel::new(
+                    fast,
+                    Arc::new(LocalLlama::new(b)),
+                    RaceTuning::default(),
+                )),
+                None => Box::new(ArcModel(fast)),
+            })
+        }
         BrainKind::OpenAi => {
             let url = cfg
                 .s(&["openai", "url"], "FATHOM_OPENAI_URL")
@@ -222,5 +348,32 @@ pub fn build_model(
                 ver.as_deref(),
             )))
         }
+    }
+}
+
+/// `Box<dyn Model>` view of a shared model (when no backup wraps it).
+struct ArcModel(Arc<dyn Model>);
+
+impl Model for ArcModel {
+    fn name(&self) -> String {
+        self.0.name()
+    }
+    fn state(&self) -> fathom_core::ModelState {
+        self.0.state()
+    }
+    fn warm_up(&self) {
+        self.0.warm_up()
+    }
+    fn step(
+        &self,
+        req: &fathom_core::StepRequest<'_>,
+    ) -> Result<fathom_core::StepReply, fathom_core::ModelError> {
+        self.0.step(req)
+    }
+    fn pick_app(&self, q: &str, c: &[String]) -> Result<Option<usize>, fathom_core::ModelError> {
+        self.0.pick_app(q, c)
+    }
+    fn reset(&self) {
+        self.0.reset()
     }
 }

@@ -6,6 +6,7 @@ mod agent;
 mod appmatch;
 mod chord;
 mod fuzzy;
+mod intent;
 mod memory;
 mod model;
 mod monitor;
@@ -15,11 +16,13 @@ mod paths;
 mod phrase;
 mod platform;
 pub mod protocol;
+pub mod random;
 mod risk;
 mod safety;
 mod tree;
 mod trim;
 mod types;
+mod undo;
 mod url;
 
 pub use action::*;
@@ -31,6 +34,7 @@ pub use agent::{
 pub use appmatch::{AppEntry, AppMatch, Scored, clean_query, decide, edit_distance, norm, rank};
 pub use chord::{Chord, parse_chord};
 pub use fuzzy::fuzzy_score;
+pub use intent::{asks_for_a_choice, normalize as normalize_request};
 pub use memory::{ACCEPT_AFTER, Correction, Habit, Memory, storable};
 pub use model::*;
 pub use monitor::{RelativePosition, relative_position, resolve_monitor, snap_bounds};
@@ -52,4 +56,5 @@ pub use safety::{
 pub use tree::{WalkState, find_by_name, find_ref};
 pub use trim::Trimmer;
 pub use types::*;
+pub use undo::undo_for;
 pub use url::url_to_argv;
