@@ -256,6 +256,15 @@ fn parse_move(rest: &str) -> Option<Parsed> {
 
 /// Parse one request. `None` means "not a Tier-0 phrase".
 pub fn parse(input: &str) -> Option<Parsed> {
+    // Changes of mind and "don't X, instead Y" first: only the final intent is parsed.
+    let normalized = crate::intent::normalize(input);
+    let input = normalized.as_str();
+    if let Some(text) = crate::intent::random_numbers(&strip_polite(input)) {
+        return Some(Parsed {
+            action: Action::Type { text, target: None },
+            rule: "type.random",
+        });
+    }
     let s = strip_polite(input);
     if s.is_empty() {
         return None;

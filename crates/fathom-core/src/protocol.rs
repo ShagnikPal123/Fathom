@@ -12,7 +12,11 @@ scroll{element_id,direction}, focus_window{title}, open_app{name}, set_value{ele
 select{element_id}, window{title,op}, move_window{title,monitor,side}, done{summary}, fail{reason}.\n\
 Rules: element_id comes from the outline [id]; never guess coordinates; keys look like ctrl+s or enter; \
 use done as soon as the task is complete: if your last action worked and the outline (or its value) already shows the result, answer done instead of repeating it; use fail only if it cannot be done; \
-never repeat an action that already had no effect; reply with JSON only.";
+never repeat an action that already had no effect; reply with JSON only.\n\
+Understand the request before acting: do exactly what the user finally wants. If they correct themselves \
+(\"actually\", \"instead\", \"no wait\") follow only the last instruction. \"Don't type X\" means do NOT type X. \
+Words that only describe what to do (\"write random numbers\") are never typed literally: do the thing. \
+\"Random\" means you choose: pick or make up the value yourself, never click or type the word random, and never wander around.";
 
 /// The strict schema: one variant per action with its required fields.
 pub fn action_schema() -> Value {

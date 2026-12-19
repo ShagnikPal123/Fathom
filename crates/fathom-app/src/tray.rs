@@ -948,6 +948,15 @@ fn setup_msg(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 }
 
 fn submit(argv: Vec<String>, reply: Option<mpsc::Sender<i32>>) {
+    // A new request while one is running means the user changed their mind: stop the old one
+    // so the new one runs next instead of queueing behind it.
+    if status::is_running() && argv.first().map(String::as_str) == Some("do") {
+        fathom_core::request_kill();
+        fathom_core::action_log(
+            "kill",
+            serde_json::json!({"why": "superseded by a new request"}),
+        );
+    }
     if let Some(tx) = JOBS.get() {
         let _ = tx.lock().unwrap().send(Job { argv, reply });
     }
