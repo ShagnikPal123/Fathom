@@ -256,6 +256,15 @@ fn parse_move(rest: &str) -> Option<Parsed> {
 
 /// Parse one request. `None` means "not a Tier-0 phrase".
 pub fn parse(input: &str) -> Option<Parsed> {
+    // Changes of mind and "don't X, instead Y" first: only the final intent is parsed.
+    let normalized = crate::intent::normalize(input);
+    let input = normalized.as_str();
+    if let Some(text) = crate::intent::random_numbers(&strip_polite(input)) {
+        return Some(Parsed {
+            action: Action::Type { text, target: None },
+            rule: "type.random",
+        });
+    }
     let s = strip_polite(input);
     if s.is_empty() {
         return None;
@@ -309,6 +318,36 @@ pub fn parse(input: &str) -> Option<Parsed> {
                 },
                 rule,
             });
+        }
+    }
+    // "close calculator", "quit the notepad window", "minimize files": a named app window.
+    for (verb, op, rule) in [
+        ("close", WindowOp::Close, "window.close"),
+        ("quit", WindowOp::Close, "window.close"),
+        ("exit", WindowOp::Close, "window.close"),
+        ("minimize", WindowOp::Minimize, "window.minimize"),
+        ("maximize", WindowOp::Maximize, "window.maximize"),
+        ("restore", WindowOp::Restore, "window.restore"),
+    ] {
+        if let Some(rest) = l.strip_prefix(verb)
+            && rest.starts_with(' ')
+            && !is_this(rest.trim())
+        {
+            let orig = s[verb.len()..].trim();
+            let name = clean_target(orig);
+            let tl = format!(" {} ", name.to_lowercase());
+            let compound = [" and ", " then ", " & ", ", "]
+                .iter()
+                .any(|c| tl.contains(c));
+            let generic = ["tab", "tabs", "all", "everything", "window", "windows"]
+                .contains(&name.to_lowercase().as_str());
+            if !name.is_empty() && !compound && !generic {
+                let title = builtin_alias(&name).map(str::to_string).unwrap_or(name);
+                return Some(Parsed {
+                    action: Action::WindowOp { title, op },
+                    rule,
+                });
+            }
         }
     }
     if matches!(

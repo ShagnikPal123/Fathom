@@ -8,8 +8,8 @@ use anyhow::{Result, bail};
 use fathom_brain::{BrainConfig, BrainKind, build_model};
 use fathom_core::{
     ActOptions, Action, AgentConfig, AppEntry, AppMatch, Cancel, Effort, Memory, Model, ModelState,
-    ObserveRequest, Platform, Stop, TaskState, clean_query, decide, home_dir, norm, parse_phrase,
-    rank, resolve_this, run_agent, strip_polite,
+    ObserveRequest, Pattern, Platform, Stop, TaskState, UiNode, clean_query, decide, home_dir,
+    norm, parse_phrase, rank, resolve_this, run_agent, strip_polite,
 };
 use std::{
     io::{BufRead, IsTerminal, Write},
@@ -352,7 +352,110 @@ pub fn do_request(p: &dyn Platform, o: DoOpts) -> Result<i32> {
             }
         };
     }
+    // Not a phrase: reduce changes of mind / negations to the final intent for the model,
+    // and handle "random" here (the user wants a chance pick, not a model guess).
+    let mut o = o;
+    o.request = fathom_core::normalize_request(&o.request);
+    if let Some(noun) = fathom_core::random_pick(&o.request) {
+        return random_click(p, &o, &noun);
+    }
     run_model_task(p, o, &mut mem)
+}
+
+fn clickable_candidates(n: &UiNode, out: &mut Vec<UiNode>) {
+    let role = n.role.to_lowercase();
+    let name = n.name.trim().to_lowercase();
+    let chrome = [
+        "minimize", "maximize", "close", "restore", "system", "back", "forward",
+    ];
+    let actionable = n.patterns.iter().any(|p| {
+        matches!(
+            p,
+            Pattern::Invoke | Pattern::SelectionItem | Pattern::Toggle | Pattern::ExpandCollapse
+        )
+    });
+    if n.enabled
+        && n.bounds.width > 4
+        && n.bounds.height > 4
+        && !name.is_empty()
+        && actionable
+        && !role.contains("window")
+        && !role.contains("titlebar")
+        && !chrome.contains(&name.as_str())
+    {
+        let mut leaf = n.clone();
+        leaf.children.clear();
+        out.push(leaf);
+    }
+    for c in &n.children {
+        clickable_candidates(c, out);
+    }
+}
+
+/// "click a random game": observe, keep the clickable things (those whose name mentions the
+/// noun if several do, else list-like items), choose one with the RNG and click it.
+fn random_click(p: &dyn Platform, o: &DoOpts, noun: &str) -> Result<i32> {
+    let obs = p.observe(&ObserveRequest {
+        window_title: o.window.clone(),
+        ..Default::default()
+    })?;
+    let Some(tree) = &obs.ui_tree else {
+        eprintln!("error: I can't read this window, so I can't pick something from it");
+        return Ok(1);
+    };
+    let mut all = Vec::new();
+    clickable_candidates(&tree.root, &mut all);
+    let named: Vec<UiNode> = if noun.is_empty() {
+        Vec::new()
+    } else {
+        all.iter()
+            .filter(|n| n.name.to_lowercase().contains(noun))
+            .cloned()
+            .collect()
+    };
+    let listy: Vec<UiNode> = all
+        .iter()
+        .filter(|n| {
+            let r = n.role.to_lowercase().replace([' ', '_'], "");
+            ["listitem", "dataitem", "link", "tabitem"]
+                .iter()
+                .any(|k| r.contains(k))
+        })
+        .cloned()
+        .collect();
+    let pool = if named.len() > 1 {
+        named
+    } else if listy.len() > 1 {
+        listy
+    } else {
+        all
+    };
+    if pool.is_empty() {
+        eprintln!("error: nothing clickable to pick from in this window");
+        return Ok(1);
+    }
+    let i = fathom_core::random_pick_index(pool.len());
+    let pick = &pool[i];
+    let action = Action::Click {
+        target: Some(fathom_core::Target::Ref(pick.ref_id)),
+        x: None,
+        y: None,
+        button: fathom_core::MouseButton::Left,
+        count: 1,
+    };
+    println!(
+        "random pick: \"{}\" (choice {} of {})",
+        pick.name.trim(),
+        i + 1,
+        pool.len()
+    );
+    match p.act(obs.id, &action, &o.act) {
+        Ok(_) => Ok(0),
+        Err(e) => {
+            eprintln!("error[{}] click: {e}", e.kind());
+            Ok(1)
+        }
+    }
 }
 
 /// What gets remembered: the action as the phrase meant it (window sentinels kept, app name
