@@ -21,6 +21,7 @@ mod safety;
 mod tree;
 mod trim;
 mod types;
+mod undo;
 mod url;
 
 pub use action::*;
@@ -33,7 +34,8 @@ pub use appmatch::{AppEntry, AppMatch, Scored, clean_query, decide, edit_distanc
 pub use chord::{Chord, parse_chord};
 pub use fuzzy::fuzzy_score;
 pub use intent::{
-    normalize as normalize_request, pick as random_pick_index, random_numbers, random_pick,
+    asks_for_a_choice, normalize as normalize_request, pick as random_pick_index, random_numbers,
+    random_pick,
 };
 pub use memory::{ACCEPT_AFTER, Correction, Habit, Memory, storable};
 pub use model::*;
@@ -56,4 +58,5 @@ pub use safety::{
 pub use tree::{WalkState, find_by_name, find_ref};
 pub use trim::Trimmer;
 pub use types::*;
+pub use undo::undo_for;
 pub use url::url_to_argv;

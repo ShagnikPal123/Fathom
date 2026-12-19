@@ -40,6 +40,20 @@ Written from what was actually run on the Windows PC (RTX 5070 Ti, 2 monitors) o
 ## PR 15 checks (annotations, cursor, teach, fathom://)
 - Merged into this branch; builds, fmt, clippy and tests pass.
 - `fathom annotate circle/arrow` ran but exit 1 ("nothing observed yet: observe first") when called as a fresh CLI call: not working end to end. `--teach`, glide cursor and `fathom register-url` were NOT run.
+## Model side: parallel verifier, Qwen4 backup, comprehension (unit-tested only, NOT run on the PC)
+
+Done (fathom-core + fathom-brain, 79 + 17 tests, fmt/clippy clean on Linux):
+- `parallel.rs`: fast model and backup race each step. First valid action wins; a fast done/fail is checked by the backup; if both disagree the backup wins; a late disagreement undoes (Ctrl+Z, toggle, restore) and redoes with the backup's answer; irreversible actions are never undone. Backup loads only when a real task needs a model and idle-unloads.
+- `catalog.rs`: Qwen3.5 2B/4B/9B, Qwen4-35B-A3B (backup), Gemma 4 E4B, with lean flags (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --n-cpu-moe 20 --moe-cache-mib 2048`, `--ple <engram file>`). Flags the installed llama-server doesn't list are dropped automatically.
+- Config: `backup.model`, `backup.mode` (off|race, default race), `backup.args`, `backup.idle_secs`; env `FATHOM_BACKUP_MODEL`, `FATHOM_BACKUP_MODE`. Backup is auto-discovered in the models folder (Qwen4, then Qwen3.5 9B, then Gemma 4 E4B).
+- Comprehension: "don't X, instead Y" and "no wait / actually / scratch that" keep only the last live instruction; "random numbers/digits/letters/words" generate real values; prompt rules treat "random/any/whatever" as "pick one yourself".
+
+Remaining plan:
+1. PC thread: test in Notepad "don't type, instead write random numbers", "open notes, no wait, open calculator", "click a random game"; put a Qwen3.5 9B or Qwen4 GGUF in the models folder and check `llama-server-backup.log` and the `[fast]`/`[backup]` tags in step logs. Confirm the installed llama-server supports Qwen4 flags (b13385 unverified).
+2. Answer path (not built): router sends questions to rules/tools for time and math, a small thinking budget model for the rest; show in the pill, optional speech. Thinking scales with complexity; multi-step jobs like Google Calendar go through the browser UI with approvals. Needs a pill answer view and a TTS hook from the PC thread.
+3. Closing-apps errors, pin-to-taskbar icon (app icon resource), and "hey fathom" wake-word sensitivity belong to the PC/voice thread.
+4. Write docs/MODELS.md from the optimized-builds research (Unsloth UD-Q4_K_XL, imatrix, MTP draft ~1.3x, prompt cache first) and benchmark the backup race latency.
+
 
 ## Comprehension round (2026-12-19)
 Done and tested on the PC:

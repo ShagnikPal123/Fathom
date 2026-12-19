@@ -218,6 +218,22 @@ pub fn random_pick(request: &str) -> Option<String> {
     )
 }
 
+/// True when the sentence still contains a word that means "you choose" (random, any, ...).
+pub fn asks_for_a_choice(input: &str) -> bool {
+    let l = input.to_ascii_lowercase();
+    [
+        "random",
+        "any ",
+        "whichever",
+        "whatever",
+        "surprise me",
+        "you pick",
+        "you choose",
+    ]
+    .iter()
+    .any(|w| l.contains(w))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -31,6 +31,69 @@ pub struct LocalConfig {
     pub wait_ready: Duration,
     pub log_path: Option<PathBuf>,
     pub label: String,
+    /// Extra `llama-server` flags for this model (MoE offload, n-gram table, ...). Flags the
+    /// installed server does not know are dropped at launch, so an older build still starts.
+    pub extra_args: Vec<String>,
+}
+
+/// Split `args` into (kept, dropped): a flag (`-x` / `--xyz`) is kept only if `help` (the
+/// server's own `--help` text) mentions it; a value that follows a dropped flag goes with it.
+pub fn supported_args(help: &str, args: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut kept = Vec::new();
+    let mut dropped = Vec::new();
+    let mut skip_value = false;
+    for a in args {
+        if a.starts_with('-') && a.len() > 1 && !a[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            // Match the flag as a whole token: `-ot` must not match `-otherflag`.
+            let known = help
+                .split(|c: char| c.is_whitespace() || c == ',' || c == '<' || c == '[' || c == '=')
+                .any(|t| t == a);
+            skip_value = !known;
+            if known {
+                kept.push(a.clone());
+            } else {
+                dropped.push(a.clone());
+            }
+        } else if skip_value {
+            skip_value = false;
+            dropped.push(a.clone());
+        } else {
+            kept.push(a.clone());
+        }
+    }
+    (kept, dropped)
+}
+
+fn server_help(exe: &std::path::Path) -> String {
+    use std::{collections::HashMap, sync::OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(h) = cache.lock().unwrap().get(exe) {
+        return h.clone();
+    }
+    let mut cmd = Command::new(exe);
+    cmd.arg("--help");
+    if let Some(dir) = exe.parent() {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let text = cmd
+        .output()
+        .map(|o| {
+            let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
+            t.push_str(&String::from_utf8_lossy(&o.stderr));
+            t
+        })
+        .unwrap_or_default();
+    cache
+        .lock()
+        .unwrap()
+        .insert(exe.to_path_buf(), text.clone());
+    text
 }
 
 enum State {
@@ -89,6 +152,19 @@ fn bind_to_our_lifetime(child: &Child) {
 
 #[cfg(not(windows))]
 fn bind_to_our_lifetime(_: &Child) {}
+
+/// The model's extra flags, minus any this llama-server build does not understand.
+fn launch_extras(cfg: &LocalConfig) -> Vec<String> {
+    if cfg.extra_args.is_empty() {
+        return Vec::new();
+    }
+    let help = server_help(&cfg.server_exe);
+    if help.trim().is_empty() {
+        // Could not read --help: pass the flags as given rather than silently dropping them.
+        return cfg.extra_args.clone();
+    }
+    supported_args(&help, &cfg.extra_args).0
+}
 
 fn free_port() -> std::io::Result<u16> {
     let l = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -176,6 +252,7 @@ impl LocalLlama {
                 "--jinja",
                 "--no-webui",
             ])
+            .args(launch_extras(cfg))
             .stdin(Stdio::null())
             .stdout(log(&cfg.log_path))
             .stderr(log(&cfg
@@ -341,6 +418,27 @@ mod tests {
     }
 
     #[test]
+    fn unknown_flags_are_dropped_with_their_values() {
+        let help = "  -m, --model FNAME\n  --n-cpu-moe N\n  -ot, --override-tensor <pat>\n";
+        let args: Vec<String> = [
+            "--n-cpu-moe",
+            "20",
+            "--moe-cache-mib",
+            "2048",
+            "-ot",
+            "a=CPU",
+            "--lazy-mode",
+            "on",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (kept, dropped) = supported_args(help, &args);
+        assert_eq!(kept, ["--n-cpu-moe", "20", "-ot", "a=CPU"]);
+        assert_eq!(dropped, ["--moe-cache-mib", "2048", "--lazy-mode", "on"]);
+    }
+
+    #[test]
     fn missing_files_report_clearly() {
         let m = LocalLlama::new(LocalConfig {
             server_exe: "C:\\nope\\llama-server.exe".into(),
@@ -351,6 +449,7 @@ mod tests {
             wait_ready: Duration::from_secs(5),
             log_path: None,
             label: "x".into(),
+            extra_args: Vec::new(),
         });
         m.warm_up();
         let mut waited = 0;
